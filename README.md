@@ -39,8 +39,7 @@ that:
 3. Fill in:
    - **Zeffy form URL**: the public Zeffy page clients pay on.
    - **Zeffy API key**: Zeffy > Settings > Integrations (read-only key). WHMCS stores it encrypted.
-     Optional; without it the
-     module only shows the button.
+     Optional; without it the module only shows the button.
    - **Product links** (optional, recommended when you sell more than one thing on Zeffy).
    - **Campaign IDs** (optional, recommended): limit matching to the Zeffy campaigns that bill
      WHMCS services, so a donation of the same amount never pays an invoice.
