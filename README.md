@@ -40,6 +40,8 @@ that:
    - **Zeffy form URL**: the public Zeffy page clients pay on.
    - **Zeffy API key**: Zeffy > Settings > Integrations (read-only key). Optional; without it the
      module only shows the button.
+   - **Zeffy API key file** (optional): instead of pasting the key, point this at a file outside the
+     web root that your deployment writes from a secrets vault.
    - **Product links** (optional, recommended when you sell more than one thing on Zeffy).
    - **Campaign IDs** (optional): limit matching to specific Zeffy campaigns.
    - **Reconciliation mode**: start with **Report only**, check **Billing > Gateway Log**, then

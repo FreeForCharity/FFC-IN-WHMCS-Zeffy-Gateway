@@ -68,6 +68,14 @@ function zeffy_config()
             'Default' => '',
             'Description' => 'Organization API key from Zeffy > Settings > Integrations. Read-only. Leave blank to turn off automatic reconciliation.',
         ],
+        'apiKeyFile' => [
+            'FriendlyName' => 'Zeffy API key file (optional)',
+            'Type' => 'text',
+            'Size' => '80',
+            'Default' => '',
+            'Description' => 'Absolute path to a file outside the web root that holds the API key, e.g. written by a deployment '
+                . 'pipeline from a secrets vault so nobody has to paste the key. Used only when the API key above is blank.',
+        ],
         'productLinks' => [
             'FriendlyName' => 'Product links',
             'Type' => 'textarea',

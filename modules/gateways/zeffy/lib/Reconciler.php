@@ -22,7 +22,7 @@ class Reconciler
     {
         $mode = (string) ($settings['mode'] ?? 'report');
         $result = ['mode' => $mode, 'decisions' => [], 'applied' => 0, 'errors' => []];
-        $apiKey = trim((string) ($settings['apiKey'] ?? ''));
+        $apiKey = self::apiKey($settings);
         if ($mode === 'off' || $apiKey === '') {
             return $result;
         }
@@ -94,6 +94,17 @@ class Reconciler
         }
 
         return $result;
+    }
+
+    /** The API key from the setting, or else from the key file (never inside the web root). */
+    public static function apiKey(array $settings): string
+    {
+        $key = trim((string) ($settings['apiKey'] ?? ''));
+        $file = trim((string) ($settings['apiKeyFile'] ?? ''));
+        if ($key === '' && $file !== '' && is_file($file) && is_readable($file)) {
+            $key = trim((string) file_get_contents($file));
+        }
+        return $key;
     }
 
     /** @return array<string, int[]> */
