@@ -195,36 +195,26 @@ export type SiteConfig = {
 
 export const siteConfig: SiteConfig = {
   name: 'Free For Charity',
-  tagline: 'Reduce Costs, Increase Impact',
+  tagline: 'Zeffy Payments for WHMCS',
   mission:
     'Free For Charity connects students, professionals, and businesses with nonprofits to reduce costs and increase revenues.',
   // Empty = the footer's Donate / Volunteer links email contactEmail instead.
   donationUrl: '',
   volunteerUrl: '',
   description:
-    'Free For Charity connects students, professionals, and businesses with nonprofits to reduce costs and increase revenues—putting more resources back into their missions.',
-  shortDescription:
-    'Connecting students, professionals, and businesses with nonprofits to reduce costs and increase revenues.',
-  url: 'https://ffcworkingsite1.org',
+    'Zeffy Payments for WHMCS is a free, open-source module from Free For Charity. It adds a Pay with Zeffy button to WHMCS invoices and reconciles Zeffy payments against unpaid invoices every day, so nonprofits keep 100% of what they collect.',
+  shortDescription: 'A free, open-source Zeffy payment method for WHMCS, from Free For Charity.',
+  url: 'https://freeforcharity.github.io',
   twitterHandle: '@freeforcharity',
   contactEmail: 'clarkemoyer@freeforcharity.org',
-  keywords: [
-    'nonprofit',
-    'charity',
-    'volunteer',
-    'donate',
-    'free hosting',
-    'domains',
-    'Microsoft 365',
-  ],
+  keywords: ['WHMCS', 'Zeffy', 'payment gateway', 'nonprofit', 'open source', 'free payments'],
   themeColor: '#ffffff',
   vulnerabilityDisclosurePath: '/vulnerability-disclosure-policy',
   social: [
     { label: 'Facebook', href: 'https://www.facebook.com/freeforcharity' },
     { label: 'X (Twitter)', href: 'https://x.com/freeforcharity1' },
     { label: 'LinkedIn', href: 'https://www.linkedin.com/company/freeforcharity/' },
-    // Repo name uses underscores — the hyphenated variant 404s.
-    { label: 'GitHub', href: 'https://github.com/FreeForCharity/FFC-IN-Footer_Only_Template' },
+    { label: 'GitHub', href: 'https://github.com/FreeForCharity/FFC-IN-WHMCS-Zeffy-Gateway' },
   ],
   ein: '46-2471893',
   phone: { display: '(520) 222-8104', tel: '5202228104' },
@@ -255,9 +245,6 @@ export const siteConfig: SiteConfig = {
     url: 'https://freeforcharity.org',
     hubUrl: 'https://freeforcharity.org/hub/',
   },
-  // parentOrg is intentionally unset: this template is for standalone
-  // charities by default. Set it only for a genuine "a project of"
-  // fiscal-sponsorship relationship.
 }
 
 function configuredBasePath(): string {

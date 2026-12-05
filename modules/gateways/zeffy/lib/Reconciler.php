@@ -1,0 +1,230 @@
+<?php
+/**
+ * WHMCS side of reconciliation: loads clients and unpaid Zeffy invoices, runs the Matcher,
+ * and (in apply mode) records matched payments with the AddInvoicePayment local API.
+ *
+ * @license Apache-2.0
+ */
+
+namespace ZeffyWhmcs;
+
+use WHMCS\Database\Capsule;
+
+class Reconciler
+{
+    public const GATEWAY = 'zeffy';
+
+    /**
+     * @param array $settings Gateway settings from getGatewayVariables('zeffy').
+     * @return array{mode: string, decisions: array, applied: int, errors: string[]}
+     */
+    public static function run(array $settings): array
+    {
+        $mode = (string) ($settings['mode'] ?? 'report');
+        $result = ['mode' => $mode, 'decisions' => [], 'applied' => 0, 'errors' => []];
+        $apiKey = self::apiKey($settings);
+        if ($mode === 'off' || $apiKey === '') {
+            return $result;
+        }
+
+        // One run at a time (cron and a Run-now click must never apply the same payment twice).
+        if (!self::lock()) {
+            $result['errors'][] = 'Another Zeffy reconciliation is already running; try again in a minute.';
+            return $result;
+        }
+        try {
+            return self::runLocked($settings, $mode, $apiKey, $result);
+        } finally {
+            self::unlock();
+        }
+    }
+
+    private static function runLocked(array $settings, string $mode, string $apiKey, array $result): array
+    {
+        $days = max(1, min(90, (int) ($settings['lookbackDays'] ?? 7)));
+        $campaigns = array_values(array_filter(array_map('trim', explode(',', (string) ($settings['campaignIds'] ?? '')))));
+        $links = ProductLinks::parse((string) ($settings['productLinks'] ?? ''));
+        foreach ($links->errors as $err) {
+            $result['errors'][] = 'Product links: ' . $err;
+        }
+
+        try {
+            $payments = (new ZeffyClient($apiKey))->paymentsSince(time() - $days * 86400);
+        } catch (\Throwable $e) {
+            $result['errors'][] = $e->getMessage();
+            logTransaction(self::GATEWAY, ['error' => $e->getMessage()], 'Reconcile failed');
+            return $result;
+        }
+
+        $emails = [];
+        $ids = [];
+        foreach ($payments as $p) {
+            if (!empty($p['buyer']['email'])) {
+                $emails[] = strtolower(trim((string) $p['buyer']['email']));
+            }
+            if (!empty($p['id'])) {
+                $ids[] = (string) $p['id'];
+                foreach ((array) ($p['items'] ?? []) as $n => $item) {
+                    $ids[] = $p['id'] . ':' . (string) ($item['id'] ?? $n);
+                }
+            }
+        }
+
+        $clientsByEmail = self::clientsByEmail(array_values(array_unique($emails)));
+        $clientIds = array_values(array_unique(array_merge([], ...array_values($clientsByEmail ?: [[]]))));
+        $unpaid = self::unpaidZeffyInvoices($clientIds);
+        $applied = self::appliedTransIds($ids);
+
+        $decisions = Matcher::decide($payments, $clientsByEmail, $unpaid, $applied, $campaigns, $links);
+        $result['decisions'] = $decisions;
+
+        foreach ($decisions as $d) {
+            if ($d['action'] !== Matcher::APPLY) {
+                if (!in_array($d['action'], [Matcher::ALREADY_APPLIED, Matcher::OTHER_CAMPAIGN, Matcher::NOT_SUCCEEDED, Matcher::REFUNDED], true)) {
+                    logTransaction(self::GATEWAY, $d, 'Needs review: ' . $d['action']);
+                }
+                continue;
+            }
+            if ($mode !== 'apply') {
+                logTransaction(self::GATEWAY, $d, 'Would apply (report only)');
+                continue;
+            }
+            // Re-check just before writing, in case the payment was recorded since the run began.
+            if (self::appliedTransIds([$d['trans_id']])) {
+                continue;
+            }
+            $resp = localAPI('AddInvoicePayment', [
+                'invoiceid' => $d['invoice_id'],
+                'transid' => $d['trans_id'],
+                'gateway' => self::GATEWAY,
+                'date' => date('Y-m-d H:i:s', $d['created'] ?: time()), // WHMCS stores server-local time
+                'amount' => $d['amount'],
+                'noemail' => empty($settings['sendEmail']),
+            ]);
+            if (($resp['result'] ?? '') === 'success') {
+                $result['applied']++;
+                logTransaction(self::GATEWAY, $d, 'Applied');
+            } else {
+                $msg = (string) ($resp['message'] ?? 'unknown error');
+                $result['errors'][] = 'Invoice ' . $d['invoice_id'] . ': ' . $msg;
+                logTransaction(self::GATEWAY, $d + ['error' => $msg], 'Apply failed');
+            }
+        }
+
+        return $result;
+    }
+
+    private static function lock(): bool
+    {
+        $row = Capsule::selectOne("SELECT GET_LOCK('zeffy_whmcs_reconcile', 0) AS l");
+        return (int) ($row->l ?? 0) === 1;
+    }
+
+    private static function unlock(): void
+    {
+        Capsule::selectOne("SELECT RELEASE_LOCK('zeffy_whmcs_reconcile') AS l");
+    }
+
+    /** The API key from the gateway settings (WHMCS stores password fields encrypted). */
+    public static function apiKey(array $settings): string
+    {
+        $key = trim((string) ($settings['apiKey'] ?? ''));
+        // A key is one line; refuse anything that could inject extra HTTP headers.
+        return preg_match('/[\r\n]/', $key) ? '' : $key;
+    }
+
+    /** @return array<string, int[]> */
+    private static function clientsByEmail(array $emails): array
+    {
+        $map = [];
+        if (!$emails) {
+            return $map;
+        }
+        $add = function ($email, $clientId) use (&$map) {
+            $map[strtolower(trim((string) $email))][] = (int) $clientId;
+        };
+        foreach (Capsule::table('tblclients')->whereIn(Capsule::raw('LOWER(email)'), $emails)->get(['id', 'email']) as $r) {
+            $add($r->email, $r->id);
+        }
+        foreach (Capsule::table('tblcontacts')->whereIn(Capsule::raw('LOWER(email)'), $emails)->get(['userid', 'email']) as $r) {
+            $add($r->email, $r->userid);
+        }
+        // WHMCS 8+ user logins linked to client accounts.
+        if (Capsule::schema()->hasTable('tblusers_clients')) {
+            $rows = Capsule::table('tblusers')
+                ->join('tblusers_clients', 'tblusers.id', '=', 'tblusers_clients.auth_user_id')
+                ->whereIn(Capsule::raw('LOWER(tblusers.email)'), $emails)
+                ->get(['tblusers.email', 'tblusers_clients.client_id']);
+            foreach ($rows as $r) {
+                $add($r->email, $r->client_id);
+            }
+        }
+        foreach ($map as $k => $v) {
+            $map[$k] = array_values(array_unique($v));
+        }
+        return $map;
+    }
+
+    /** @return array<int, array> */
+    private static function unpaidZeffyInvoices(array $clientIds): array
+    {
+        $out = [];
+        if (!$clientIds) {
+            return $out;
+        }
+        $rows = Capsule::table('tblinvoices')
+            ->whereIn('userid', $clientIds)
+            ->where('status', 'Unpaid')
+            ->where('paymentmethod', self::GATEWAY)
+            ->get(['id', 'userid', 'total', 'credit', 'duedate']);
+        $pids = self::productIdsByInvoice(array_map(fn ($r) => (int) $r->id, $rows->all()));
+        foreach ($rows as $r) {
+            $paid = (float) Capsule::table('tblaccounts')->where('invoiceid', $r->id)->sum('amountin')
+                - (float) Capsule::table('tblaccounts')->where('invoiceid', $r->id)->sum('amountout');
+            $out[(int) $r->userid][] = [
+                'id' => (int) $r->id,
+                'balance' => round((float) $r->total - (float) $r->credit - $paid, 2),
+                'duedate' => (string) $r->duedate,
+                'pids' => $pids[(int) $r->id] ?? [],
+            ];
+        }
+        return $out;
+    }
+
+    /**
+     * WHMCS product IDs billed on each invoice (service lines and product add-on lines).
+     * @return array<int, int[]>
+     */
+    public static function productIdsByInvoice(array $invoiceIds): array
+    {
+        $out = [];
+        if (!$invoiceIds) {
+            return $out;
+        }
+        $rows = Capsule::table('tblinvoiceitems')
+            ->join('tblhosting', 'tblhosting.id', '=', 'tblinvoiceitems.relid')
+            ->whereIn('tblinvoiceitems.invoiceid', $invoiceIds)
+            ->where('tblinvoiceitems.type', 'Hosting')
+            ->get(['tblinvoiceitems.invoiceid', 'tblhosting.packageid']);
+        foreach ($rows as $r) {
+            $out[(int) $r->invoiceid][] = (int) $r->packageid;
+        }
+        foreach ($out as $k => $v) {
+            $out[$k] = array_values(array_unique($v));
+        }
+        return $out;
+    }
+
+    /** @return array<string, bool> */
+    private static function appliedTransIds(array $ids): array
+    {
+        $out = [];
+        if (!$ids) {
+            return $out;
+        }
+        foreach (Capsule::table('tblaccounts')->whereIn('transid', $ids)->pluck('transid') as $t) {
+            $out[(string) $t] = true;
+        }
+        return $out;
+    }
+}
