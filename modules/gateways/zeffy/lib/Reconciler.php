@@ -27,6 +27,20 @@ class Reconciler
             return $result;
         }
 
+        // One run at a time (cron and a Run-now click must never apply the same payment twice).
+        if (!self::lock()) {
+            $result['errors'][] = 'Another Zeffy reconciliation is already running; try again in a minute.';
+            return $result;
+        }
+        try {
+            return self::runLocked($settings, $mode, $apiKey, $result);
+        } finally {
+            self::unlock();
+        }
+    }
+
+    private static function runLocked(array $settings, string $mode, string $apiKey, array $result): array
+    {
         $days = max(1, min(90, (int) ($settings['lookbackDays'] ?? 7)));
         $campaigns = array_values(array_filter(array_map('trim', explode(',', (string) ($settings['campaignIds'] ?? '')))));
         $links = ProductLinks::parse((string) ($settings['productLinks'] ?? ''));
@@ -75,11 +89,15 @@ class Reconciler
                 logTransaction(self::GATEWAY, $d, 'Would apply (report only)');
                 continue;
             }
+            // Re-check just before writing, in case the payment was recorded since the run began.
+            if (self::appliedTransIds([$d['trans_id']])) {
+                continue;
+            }
             $resp = localAPI('AddInvoicePayment', [
                 'invoiceid' => $d['invoice_id'],
                 'transid' => $d['trans_id'],
                 'gateway' => self::GATEWAY,
-                'date' => gmdate('Y-m-d H:i:s', $d['created'] ?: time()),
+                'date' => date('Y-m-d H:i:s', $d['created'] ?: time()), // WHMCS stores server-local time
                 'amount' => $d['amount'],
                 'noemail' => empty($settings['sendEmail']),
             ]);
@@ -96,15 +114,23 @@ class Reconciler
         return $result;
     }
 
-    /** The API key from the setting, or else from the key file (never inside the web root). */
+    private static function lock(): bool
+    {
+        $row = Capsule::selectOne("SELECT GET_LOCK('zeffy_whmcs_reconcile', 0) AS l");
+        return (int) ($row->l ?? 0) === 1;
+    }
+
+    private static function unlock(): void
+    {
+        Capsule::selectOne("SELECT RELEASE_LOCK('zeffy_whmcs_reconcile') AS l");
+    }
+
+    /** The API key from the gateway settings (WHMCS stores password fields encrypted). */
     public static function apiKey(array $settings): string
     {
         $key = trim((string) ($settings['apiKey'] ?? ''));
-        $file = trim((string) ($settings['apiKeyFile'] ?? ''));
-        if ($key === '' && $file !== '' && is_file($file) && is_readable($file)) {
-            $key = trim((string) file_get_contents($file));
-        }
-        return $key;
+        // A key is one line; refuse anything that could inject extra HTTP headers.
+        return preg_match('/[\r\n]/', $key) ? '' : $key;
     }
 
     /** @return array<string, int[]> */

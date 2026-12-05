@@ -66,15 +66,7 @@ function zeffy_config()
             'Type' => 'password',
             'Size' => '80',
             'Default' => '',
-            'Description' => 'Organization API key from Zeffy > Settings > Integrations. Read-only. Leave blank to turn off automatic reconciliation.',
-        ],
-        'apiKeyFile' => [
-            'FriendlyName' => 'Zeffy API key file (optional)',
-            'Type' => 'text',
-            'Size' => '80',
-            'Default' => '',
-            'Description' => 'Absolute path to a file outside the web root that holds the API key, e.g. written by a deployment '
-                . 'pipeline from a secrets vault so nobody has to paste the key. Used only when the API key above is blank.',
+            'Description' => 'Organization API key from Zeffy > Settings > Integrations. Read-only. WHMCS stores it encrypted. Leave blank to turn off automatic reconciliation.',
         ],
         'productLinks' => [
             'FriendlyName' => 'Product links',
@@ -83,7 +75,7 @@ function zeffy_config()
             'Cols' => '80',
             'Default' => '',
             'Description' => 'One per line: WHMCS product ID | Zeffy rate title (or rate ID) | Zeffy page URL. '
-                . 'Example: 12 | Legacy - Social Media Management (Monthly) | https://www.zeffy.com/en-US/ticketing/... '
+                . 'Example: 12 | Monthly Membership | https://www.zeffy.com/en-US/ticketing/... '
                 . 'A product can have several lines (monthly and yearly rates). Invoices for a linked product show that page\'s button '
                 . 'and are only paid by a Zeffy payment for one of its rates. Leave blank to match by email and amount only.',
         ],

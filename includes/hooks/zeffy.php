@@ -40,10 +40,26 @@ function zeffy_hook_run(array $settings, string $trigger): array
             count($result['errors'])
         ));
     }
-    $result['ran_at'] = gmdate('Y-m-d H:i') . ' UTC';
+    // Keep a small summary for the widget (the setting is a TEXT column): counts, errors and at
+    // most 50 rows that are worth showing. The full detail is in Billing > Gateway Log.
+    $shown = array_values(array_filter($result['decisions'], fn ($d) => !in_array($d['action'] ?? '', ['already_applied', 'not_succeeded', 'other_campaign'], true)));
+    $summary = [
+        'mode' => $result['mode'],
+        'applied' => $result['applied'],
+        'total' => count($result['decisions']),
+        'more' => max(0, count($shown) - 50),
+        'errors' => array_slice($result['errors'], 0, 20),
+        'decisions' => array_slice($shown, 0, 50),
+        'ran_at' => gmdate('Y-m-d H:i') . ' UTC',
+        'trigger' => $trigger,
+    ];
+    $result['ran_at'] = $summary['ran_at'];
     $result['trigger'] = $trigger;
     if (class_exists('\WHMCS\Config\Setting')) {
-        \WHMCS\Config\Setting::setValue('ZeffyLastRun', json_encode($result));
+        $json = json_encode($summary, JSON_INVALID_UTF8_SUBSTITUTE);
+        if ($json !== false) {
+            \WHMCS\Config\Setting::setValue('ZeffyLastRun', $json);
+        }
     }
     return $result;
 }
@@ -113,10 +129,13 @@ if (class_exists('\WHMCS\Module\AbstractWidget')) {
                     continue;
                 }
                 $inv = !empty($d['invoice_id']) ? '<a href="invoices.php?action=edit&id=' . (int) $d['invoice_id'] . '">#' . (int) $d['invoice_id'] . '</a>' : '';
-                $client = !empty($d['client_id']) ? '<a href="clientssummary.php?userid=' . (int) $d['client_id'] . '">' . (int) $d['client_id'] . '</a>' : '';
+                $client = !empty($d['client_id']) ? '<a href="clientssummary.php?userid=' . (int) $d['client_id'] . '">' . (int) $d['client_id'] . '</a>' : $h((string) ($d['email'] ?? ''));
                 $rows .= '<tr><td>' . $h(gmdate('Y-m-d', (int) ($d['created'] ?? 0))) . '</td><td>$' . $h(number_format((float) ($d['amount'] ?? 0), 2))
                     . '</td><td>' . $h(implode(', ', (array) ($d['rates'] ?? []))) . '</td><td>' . $client . '</td><td>' . $inv
                     . '</td><td>' . $h($labels[$d['action'] ?? ''] ?? ($d['action'] ?? '')) . '</td></tr>';
+            }
+            if (!empty($data['more'])) {
+                $rows .= '<tr><td colspan="6">' . (int) $data['more'] . ' more in Billing &gt; Gateway Log</td></tr>';
             }
             if ($rows !== '') {
                 $out .= '<table class="table table-condensed"><tr><th>Date</th><th>Amount</th><th>Zeffy rate</th><th>Client</th><th>Invoice</th><th>Result</th></tr>' . $rows . '</table>';

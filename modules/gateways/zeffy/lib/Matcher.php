@@ -88,11 +88,11 @@ class Matcher
 
             $clients = array_values(array_unique($clientsByEmail[$email] ?? []));
             if (count($clients) === 0) {
-                $decisions[] = $base + ['action' => self::NO_CLIENT];
+                $decisions[] = $base + ['action' => self::NO_CLIENT, 'email' => $email];
                 continue;
             }
             if (count($clients) > 1) {
-                $decisions[] = $base + ['action' => self::MANY_CLIENTS, 'client_ids' => $clients];
+                $decisions[] = $base + ['action' => self::MANY_CLIENTS, 'email' => $email, 'client_ids' => $clients];
                 continue;
             }
 
@@ -110,8 +110,13 @@ class Matcher
                 continue;
             }
 
-            // 4. Several items: try each on its own. Only if every item finds its invoice.
-            if (count($items) > 1) {
+            // 4. Several items: try each on its own. Only if every item finds its invoice, and
+            //    only when the items add up to what was actually paid (no discounts, partial refunds).
+            $itemSum = 0.0;
+            foreach ($items as $item) {
+                $itemSum += self::dollars($item['amount'] ?? 0);
+            }
+            if (count($items) > 1 && abs($itemSum - $amount) < 0.005) {
                 $perItem = [];
                 $tentative = $claimed;
                 foreach ($items as $item) {

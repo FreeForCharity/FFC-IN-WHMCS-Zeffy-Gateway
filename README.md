@@ -38,12 +38,12 @@ that:
 2. In **System Settings > Payment Gateways > All Payment Gateways**, activate **Zeffy**.
 3. Fill in:
    - **Zeffy form URL**: the public Zeffy page clients pay on.
-   - **Zeffy API key**: Zeffy > Settings > Integrations (read-only key). Optional; without it the
+   - **Zeffy API key**: Zeffy > Settings > Integrations (read-only key). WHMCS stores it encrypted.
+     Optional; without it the
      module only shows the button.
-   - **Zeffy API key file** (optional): instead of pasting the key, point this at a file outside the
-     web root that your deployment writes from a secrets vault.
    - **Product links** (optional, recommended when you sell more than one thing on Zeffy).
-   - **Campaign IDs** (optional): limit matching to specific Zeffy campaigns.
+   - **Campaign IDs** (optional, recommended): limit matching to the Zeffy campaigns that bill
+     WHMCS services, so a donation of the same amount never pays an invoice.
    - **Reconciliation mode**: start with **Report only**, check **Billing > Gateway Log**, then
      switch to **Apply**.
 4. Untick **Show on Order Form** if you only want existing clients moved to Zeffy.

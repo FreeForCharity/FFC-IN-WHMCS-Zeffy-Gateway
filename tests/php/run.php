@@ -134,5 +134,12 @@ $p = pay('q6', 13500, 'a@x.org', 100) + ['items' => [itm('h', 3500, 'Legacy - We
 $d = Matcher::decide([$p], $clients, $both, [], [], $links);
 check('one checkout pays one invoice that bills both products', count($d) === 1 && $d[0]['invoice_id'] === 701 && $d[0]['trans_id'] === 'q6');
 
+$p = pay('q7', 5000, 'a@x.org', 100) + ['items' => [itm('h', 3500, 'Legacy - Website Hosting (Monthly)'), itm('s', 10000, '', 'rate_social')]];
+$d = Matcher::decide([$p], $clients, $lunpaid, [], [], $links);
+check('items that add up to more than was paid (discount) are never split', count($d) === 1 && $d[0]['action'] !== Matcher::APPLY);
+
+$d = Matcher::decide([pay('q8', 3500, 'nobody@x.org', 100)], $clients, $lunpaid, [], [], $links);
+check('no-client row carries the buyer email for review', $d[0]['action'] === Matcher::NO_CLIENT && $d[0]['email'] === 'nobody@x.org');
+
 echo PHP_EOL . ($count - $failures) . "/$count passed" . PHP_EOL;
 exit($failures ? 1 : 0);
