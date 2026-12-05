@@ -31,12 +31,12 @@ const index = () => {
 
   return (
     <div id="team" className="py-[50px]">
-      <h1
+      <h2
         className="font-[400] text-[40px] lg:text-[48px]  tracking-[0] text-center mx-auto mb-[50px]"
         id="faustina-font"
       >
         {teamHeading(siteConfig.name)}
-      </h1>
+      </h2>
 
       {isPending('team') && team.length === 0 && (
         <p className="text-center italic text-gray-600">{PENDING_TEXT}</p>
