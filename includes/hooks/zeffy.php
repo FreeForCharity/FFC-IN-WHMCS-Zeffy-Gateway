@@ -14,6 +14,10 @@ if (!defined('WHMCS')) {
 function zeffy_hook_settings(): ?array
 {
     $gatewayFile = ROOTDIR . '/modules/gateways/zeffy.php';
+    // getGatewayVariables() and logTransaction() live here; not every admin page or cron task loads it.
+    if (!function_exists('getGatewayVariables') && file_exists(ROOTDIR . '/includes/gatewayfunctions.php')) {
+        require_once ROOTDIR . '/includes/gatewayfunctions.php';
+    }
     if (!file_exists($gatewayFile) || !function_exists('getGatewayVariables')) {
         return null;
     }
