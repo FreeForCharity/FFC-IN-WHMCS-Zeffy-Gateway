@@ -19,6 +19,7 @@ if (!defined('WHMCS')) {
 }
 
 require_once __DIR__ . '/zeffy/lib/ZeffyClient.php';
+require_once __DIR__ . '/zeffy/lib/ProductLinks.php';
 require_once __DIR__ . '/zeffy/lib/Matcher.php';
 require_once __DIR__ . '/zeffy/lib/Reconciler.php';
 
@@ -67,6 +68,17 @@ function zeffy_config()
             'Default' => '',
             'Description' => 'Organization API key from Zeffy > Settings > Integrations. Read-only. Leave blank to turn off automatic reconciliation.',
         ],
+        'productLinks' => [
+            'FriendlyName' => 'Product links',
+            'Type' => 'textarea',
+            'Rows' => '6',
+            'Cols' => '80',
+            'Default' => '',
+            'Description' => 'One per line: WHMCS product ID | Zeffy rate title (or rate ID) | Zeffy page URL. '
+                . 'Example: 12 | Legacy - Social Media Management (Monthly) | https://www.zeffy.com/en-US/ticketing/... '
+                . 'A product can have several lines (monthly and yearly rates). Invoices for a linked product show that page\'s button '
+                . 'and are only paid by a Zeffy payment for one of its rates. Leave blank to match by email and amount only.',
+        ],
         'campaignIds' => [
             'FriendlyName' => 'Zeffy campaign IDs (optional)',
             'Type' => 'text',
@@ -105,16 +117,44 @@ function zeffy_config()
  */
 function zeffy_link($params)
 {
-    $url = trim((string) ($params['formUrl'] ?? ''));
     $text = trim((string) ($params['buttonText'] ?? '')) ?: 'Pay with Zeffy';
     $instructions = trim((string) ($params['instructions'] ?? ''));
 
-    if ($url === '' || !preg_match('#^https://(www\.)?zeffy\.com/#i', $url)) {
+    // One button per Zeffy page linked to a product on this invoice; otherwise the default page.
+    $buttons = [];
+    $links = \ZeffyWhmcs\ProductLinks::parse((string) ($params['productLinks'] ?? ''));
+    if ($links->urlByPid && !empty($params['invoiceid']) && class_exists('\\WHMCS\\Database\\Capsule')) {
+        try {
+            $pids = \ZeffyWhmcs\Reconciler::productIdsByInvoice([(int) $params['invoiceid']])[(int) $params['invoiceid']] ?? [];
+            $urls = [];
+            foreach ($pids as $pid) {
+                if (isset($links->urlByPid[$pid])) {
+                    $urls[$links->urlByPid[$pid]][] = $pid;
+                }
+            }
+            $names = $urls ? \WHMCS\Database\Capsule::table('tblproducts')->whereIn('id', array_merge(...array_values($urls)))->pluck('name', 'id')->all() : [];
+            foreach ($urls as $url => $forPids) {
+                $label = count($urls) > 1 ? $text . ': ' . implode(', ', array_map(fn ($p) => (string) ($names[$p] ?? ('#' . $p)), $forPids)) : $text;
+                $buttons[] = [$url, $label];
+            }
+        } catch (\Throwable $e) {
+            $buttons = [];
+        }
+    }
+    $default = trim((string) ($params['formUrl'] ?? ''));
+    if (!$buttons && $default !== '' && \ZeffyWhmcs\ProductLinks::isZeffyUrl($default)) {
+        $buttons[] = [$default, $text];
+    }
+
+    if (!$buttons) {
         return '<p>' . htmlspecialchars($instructions ?: 'Please contact us to pay this invoice.') . '</p>';
     }
 
-    $html = '<a class="btn btn-success" href="' . htmlspecialchars($url) . '" target="_blank" rel="noopener">'
-        . htmlspecialchars($text) . '</a>';
+    $html = '';
+    foreach ($buttons as [$url, $label]) {
+        $html .= '<p><a class="btn btn-success" href="' . htmlspecialchars($url) . '" target="_blank" rel="noopener">'
+            . htmlspecialchars($label) . '</a></p>';
+    }
     if ($instructions !== '') {
         $html .= '<p style="margin-top:8px">' . nl2br(htmlspecialchars($instructions)) . '</p>';
     }

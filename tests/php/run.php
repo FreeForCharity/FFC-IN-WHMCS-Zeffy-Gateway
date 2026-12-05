@@ -3,10 +3,12 @@
  * Dependency-free tests. Run: php tests/php/run.php
  */
 
+require __DIR__ . '/../../modules/gateways/zeffy/lib/ProductLinks.php';
 require __DIR__ . '/../../modules/gateways/zeffy/lib/Matcher.php';
 require __DIR__ . '/../../modules/gateways/zeffy/lib/ZeffyClient.php';
 
 use ZeffyWhmcs\Matcher;
+use ZeffyWhmcs\ProductLinks;
 use ZeffyWhmcs\ZeffyClient;
 
 $failures = 0;
@@ -86,6 +88,51 @@ try {
     $threw = strpos($e->getMessage(), '401') !== false;
 }
 check('401 gives a clear error', $threw);
+
+
+// ---- Product links ----
+$links = ProductLinks::parse("# comment\n101 | Legacy - Website Hosting (Monthly) | https://www.zeffy.com/en-US/ticketing/host\n101 | Legacy - Website Hosting (Yearly)\n202 | rate_social | https://www.zeffy.com/en-US/ticketing/social\nbad line\n303 | x | http://evil.example/");
+check('links parse rates and urls', $links->pidsByRate['legacy - website hosting (monthly)'] === [101] && $links->urlByPid[202] === 'https://www.zeffy.com/en-US/ticketing/social');
+check('links report bad lines and non-Zeffy urls', count($links->errors) === 2 && !isset($links->urlByPid[303]));
+check('rate title match ignores case and spacing', $links->pidsForItems([['rate_title' => 'LEGACY -  Website Hosting (Yearly)']]) === [101]);
+check('rate id match', $links->pidsForItems([['rate_id' => 'rate_social']]) === [202]);
+
+function itm(string $id, int $cents, string $rateTitle = '', string $rateId = ''): array
+{
+    return ['id' => $id, 'amount' => $cents, 'rate_title' => $rateTitle, 'rate_id' => $rateId];
+}
+$lunpaid = [10 => [
+    ['id' => 601, 'balance' => 100.00, 'duedate' => '2026-12-11', 'pids' => [202]],     // social media
+    ['id' => 602, 'balance' => 100.00, 'duedate' => '2026-12-01', 'pids' => [999]],     // unlinked product, same amount, older
+    ['id' => 603, 'balance' => 35.00, 'duedate' => '2026-12-15', 'pids' => [101]],      // hosting
+]];
+$p = pay('q1', 10000, 'a@x.org', 100) + ['items' => [itm('i1', 10000, '', 'rate_social')]];
+$d = Matcher::decide([$p], $clients, $lunpaid, [], [], $links);
+check('linked rate pays its product, skipping an older same-amount invoice', $d[0]['action'] === Matcher::APPLY && $d[0]['invoice_id'] === 601);
+
+$p = pay('q2', 10000, 'a@x.org', 100) + ['items' => [itm('i1', 10000, 'Some other rate')]];
+$d = Matcher::decide([$p], $clients, $lunpaid, [], [], $links);
+check('unlinked rate pays only an unlinked invoice', $d[0]['action'] === Matcher::APPLY && $d[0]['invoice_id'] === 602);
+
+$p = pay('q3', 3500, 'a@x.org', 100) + ['items' => [itm('i1', 3500, '', 'rate_social')]];
+$d = Matcher::decide([$p], $clients, $lunpaid, [], [], $links);
+check('right amount, wrong product is flagged', $d[0]['action'] === Matcher::PRODUCT_MISMATCH);
+
+$p = pay('q4', 13500, 'a@x.org', 100) + ['items' => [itm('h', 3500, 'Legacy - Website Hosting (Monthly)'), itm('s', 10000, '', 'rate_social')]];
+$d = Matcher::decide([$p], $clients, $lunpaid, [], [], $links);
+$got = array_column($d, 'invoice_id', 'trans_id');
+check('one checkout with two items pays two invoices', count($d) === 2 && $got['q4:h'] === 603 && $got['q4:s'] === 601);
+$d = Matcher::decide([$p], $clients, $lunpaid, ['q4:h' => true], [], $links);
+check('a split payment is never applied twice', count($d) === 1 && $d[0]['action'] === Matcher::ALREADY_APPLIED);
+
+$p = pay('q5', 10000, 'a@x.org', 100) + ['refund_status' => 'full', 'items' => [itm('i1', 10000, '', 'rate_social')]];
+$d = Matcher::decide([$p], $clients, $lunpaid, [], [], $links);
+check('refunded payment is skipped', $d[0]['action'] === Matcher::REFUNDED);
+
+$both = [10 => [['id' => 701, 'balance' => 135.00, 'duedate' => '2026-12-11', 'pids' => [101, 202]]]];
+$p = pay('q6', 13500, 'a@x.org', 100) + ['items' => [itm('h', 3500, 'Legacy - Website Hosting (Monthly)'), itm('s', 10000, '', 'rate_social')]];
+$d = Matcher::decide([$p], $clients, $both, [], [], $links);
+check('one checkout pays one invoice that bills both products', count($d) === 1 && $d[0]['invoice_id'] === 701 && $d[0]['trans_id'] === 'q6');
 
 echo PHP_EOL . ($count - $failures) . "/$count passed" . PHP_EOL;
 exit($failures ? 1 : 0);

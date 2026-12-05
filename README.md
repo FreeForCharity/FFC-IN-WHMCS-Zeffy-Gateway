@@ -21,7 +21,13 @@ that:
    A match is recorded with WHMCS's `AddInvoicePayment`, using the Zeffy payment ID as the
    transaction ID, so a Zeffy payment is never applied twice.
 
-3. **Nothing guessed.** A payment from an unknown email, an email shared by two clients, or an
+3. **Product links.** Tell the module which Zeffy rate pays which WHMCS product. Invoices for a
+   linked product then show that product's Zeffy page, and only a payment for one of its rates can
+   pay them (see below).
+4. **Run now from the dashboard.** A "Zeffy payments" admin dashboard widget shows the last run
+   (what was paid, what would be paid in Report only mode, and what needs review) and has a
+   **Run Zeffy reconcile now** button.
+5. **Nothing guessed.** A payment from an unknown email, an email shared by two clients, or an
    amount that matches no invoice is written to the Gateway Log as "Needs review" for a person to
    handle.
 
@@ -34,6 +40,7 @@ that:
    - **Zeffy form URL**: the public Zeffy page clients pay on.
    - **Zeffy API key**: Zeffy > Settings > Integrations (read-only key). Optional; without it the
      module only shows the button.
+   - **Product links** (optional, recommended when you sell more than one thing on Zeffy).
    - **Campaign IDs** (optional): limit matching to specific Zeffy campaigns.
    - **Reconciliation mode**: start with **Report only**, check **Billing > Gateway Log**, then
      switch to **Apply**.
@@ -42,6 +49,33 @@ that:
    plan (monthly or yearly), so one Zeffy payment matches one invoice.
 
 Requires WHMCS 8.x or 9.x and PHP 8.1+ with cURL.
+
+## Product links
+
+One link per line: `WHMCS product ID | Zeffy rate | Zeffy page URL`. The rate is the rate's title
+as it appears in Zeffy (case and extra spaces are ignored) or its Zeffy rate ID. The URL is optional.
+
+```text
+# hosting, monthly and yearly rates on the same Zeffy page
+40 | Legacy - Website Hosting and Support Membership (Monthly) | https://www.zeffy.com/en-US/ticketing/legacy-hosting
+40 | Legacy - Website Hosting and Support Membership (Yearly)
+127 | Legacy - Social Media Management (Monthly) | https://www.zeffy.com/en-US/ticketing/social-media
+```
+
+How payments are matched once links exist:
+
+| Zeffy payment                     | Invoice                              | Result                                        |
+| --------------------------------- | ------------------------------------ | --------------------------------------------- |
+| Rate linked to product 127, $100  | Bills product 127, balance $100      | Paid                                          |
+| Rate linked to product 127, $100  | Bills product 40, balance $100       | Needs review: amount matches, product doesn't |
+| Rate not linked to anything, $100 | Bills only unlinked products, $100   | Paid (email and amount, as without links)     |
+| Rate not linked to anything, $100 | Bills a linked product               | Not paid                                      |
+| One checkout, hosting + social    | One invoice billing both, same total | Paid in one payment                           |
+| One checkout, hosting + social    | Two invoices, one per product        | Each item pays its own invoice                |
+
+An item applied on its own is recorded with transaction ID `<Zeffy payment ID>:<item ID>`. Refunded
+payments are skipped. On the invoice, a client with several linked products sees one button per
+Zeffy page; with no links (or no link for that product) they see the default Zeffy form URL.
 
 ## Tips
 

@@ -29,6 +29,10 @@ class Reconciler
 
         $days = max(1, min(90, (int) ($settings['lookbackDays'] ?? 7)));
         $campaigns = array_values(array_filter(array_map('trim', explode(',', (string) ($settings['campaignIds'] ?? '')))));
+        $links = ProductLinks::parse((string) ($settings['productLinks'] ?? ''));
+        foreach ($links->errors as $err) {
+            $result['errors'][] = 'Product links: ' . $err;
+        }
 
         try {
             $payments = (new ZeffyClient($apiKey))->paymentsSince(time() - $days * 86400);
@@ -46,6 +50,9 @@ class Reconciler
             }
             if (!empty($p['id'])) {
                 $ids[] = (string) $p['id'];
+                foreach ((array) ($p['items'] ?? []) as $n => $item) {
+                    $ids[] = $p['id'] . ':' . (string) ($item['id'] ?? $n);
+                }
             }
         }
 
@@ -54,12 +61,12 @@ class Reconciler
         $unpaid = self::unpaidZeffyInvoices($clientIds);
         $applied = self::appliedTransIds($ids);
 
-        $decisions = Matcher::decide($payments, $clientsByEmail, $unpaid, $applied, $campaigns);
+        $decisions = Matcher::decide($payments, $clientsByEmail, $unpaid, $applied, $campaigns, $links);
         $result['decisions'] = $decisions;
 
         foreach ($decisions as $d) {
             if ($d['action'] !== Matcher::APPLY) {
-                if (!in_array($d['action'], [Matcher::ALREADY_APPLIED, Matcher::OTHER_CAMPAIGN, Matcher::NOT_SUCCEEDED], true)) {
+                if (!in_array($d['action'], [Matcher::ALREADY_APPLIED, Matcher::OTHER_CAMPAIGN, Matcher::NOT_SUCCEEDED, Matcher::REFUNDED], true)) {
                     logTransaction(self::GATEWAY, $d, 'Needs review: ' . $d['action']);
                 }
                 continue;
@@ -70,7 +77,7 @@ class Reconciler
             }
             $resp = localAPI('AddInvoicePayment', [
                 'invoiceid' => $d['invoice_id'],
-                'transid' => $d['payment_id'],
+                'transid' => $d['trans_id'],
                 'gateway' => self::GATEWAY,
                 'date' => gmdate('Y-m-d H:i:s', $d['created'] ?: time()),
                 'amount' => $d['amount'],
@@ -133,6 +140,7 @@ class Reconciler
             ->where('status', 'Unpaid')
             ->where('paymentmethod', self::GATEWAY)
             ->get(['id', 'userid', 'total', 'credit', 'duedate']);
+        $pids = self::productIdsByInvoice(array_map(fn ($r) => (int) $r->id, $rows->all()));
         foreach ($rows as $r) {
             $paid = (float) Capsule::table('tblaccounts')->where('invoiceid', $r->id)->sum('amountin')
                 - (float) Capsule::table('tblaccounts')->where('invoiceid', $r->id)->sum('amountout');
@@ -140,7 +148,32 @@ class Reconciler
                 'id' => (int) $r->id,
                 'balance' => round((float) $r->total - (float) $r->credit - $paid, 2),
                 'duedate' => (string) $r->duedate,
+                'pids' => $pids[(int) $r->id] ?? [],
             ];
+        }
+        return $out;
+    }
+
+    /**
+     * WHMCS product IDs billed on each invoice (service lines and product add-on lines).
+     * @return array<int, int[]>
+     */
+    public static function productIdsByInvoice(array $invoiceIds): array
+    {
+        $out = [];
+        if (!$invoiceIds) {
+            return $out;
+        }
+        $rows = Capsule::table('tblinvoiceitems')
+            ->join('tblhosting', 'tblhosting.id', '=', 'tblinvoiceitems.relid')
+            ->whereIn('tblinvoiceitems.invoiceid', $invoiceIds)
+            ->where('tblinvoiceitems.type', 'Hosting')
+            ->get(['tblinvoiceitems.invoiceid', 'tblhosting.packageid']);
+        foreach ($rows as $r) {
+            $out[(int) $r->invoiceid][] = (int) $r->packageid;
+        }
+        foreach ($out as $k => $v) {
+            $out[$k] = array_values(array_unique($v));
         }
         return $out;
     }
