@@ -6,7 +6,9 @@
 require __DIR__ . '/../../modules/gateways/zeffy/lib/ProductLinks.php';
 require __DIR__ . '/../../modules/gateways/zeffy/lib/Matcher.php';
 require __DIR__ . '/../../modules/gateways/zeffy/lib/ZeffyClient.php';
+require __DIR__ . '/../../modules/gateways/zeffy/lib/ClientPanel.php';
 
+use ZeffyWhmcs\ClientPanel;
 use ZeffyWhmcs\Matcher;
 use ZeffyWhmcs\ProductLinks;
 use ZeffyWhmcs\ZeffyClient;
@@ -140,6 +142,72 @@ check('items that add up to more than was paid (discount) are never split', coun
 
 $d = Matcher::decide([pay('q8', 3500, 'nobody@x.org', 100)], $clients, $lunpaid, [], [], $links);
 check('no-client row carries the buyer email for review', $d[0]['action'] === Matcher::NO_CLIENT && $d[0]['email'] === 'nobody@x.org');
+
+// ---- Client to Zeffy contact links ----
+$byContact = ['cont-aaaa1' => [10], 'cont-shared' => [11, 12]];
+$p = pay('r1', 3500, 'other@x.org', 100) + ['contact' => 'cont-aaaa1'];
+$d = Matcher::decide([$p], $clients, $unpaid, [], [], null, $byContact);
+check('linked contact matches even from another email', $d[0]['action'] === Matcher::APPLY && $d[0]['client_id'] === 10 && $d[0]['matched_by'] === 'contact');
+check('decision carries the Zeffy contact id', $d[0]['contact_id'] === 'cont-aaaa1');
+
+$p = pay('r2', 3500, 'a@x.org', 100) + ['contact' => 'cont-shared'];
+$d = Matcher::decide([$p], $clients, $unpaid, [], [], null, $byContact);
+check('contact linked to two clients needs review, email is not used', $d[0]['action'] === Matcher::MANY_CLIENTS && $d[0]['matched_by'] === 'contact');
+
+$p = pay('r3', 3500, 'a@x.org', 100) + ['contact' => 'cont-unlinked'];
+$d = Matcher::decide([$p], $clients, $unpaid, [], [], null, $byContact);
+check('unlinked contact falls back to email', $d[0]['action'] === Matcher::APPLY && $d[0]['matched_by'] === 'email' && $d[0]['contact_id'] === 'cont-unlinked');
+
+$urls = [];
+$t = function (string $url) use (&$urls) {
+    $urls[] = $url;
+    if (strpos($url, '/contacts/missing-id') !== false) {
+        return [404, ''];
+    }
+    if (strpos($url, '/contacts/') !== false) {
+        return [200, json_encode(['id' => 'cont-aaaa1', 'email' => 'a@x.org'])];
+    }
+    if (strpos($url, '/contacts?') !== false) {
+        return [200, json_encode(['data' => [['id' => 'cont-aaaa1']]])];
+    }
+    return [200, json_encode(['data' => [['id' => 'old', 'created' => 1], ['id' => 'new', 'created' => 9]]])];
+};
+$zc = new ZeffyClient('k', 'https://api.example', $t);
+check('contact by id', ($zc->contact('cont-aaaa1')['email'] ?? '') === 'a@x.org' && strpos($urls[0], '/api/v1/contacts/cont-aaaa1') !== false);
+check('missing contact gives null', $zc->contact('missing-id') === null);
+$n = count($urls);
+check('invalid contact id is never sent', $zc->contact('../payments?x=1') === null && $zc->paymentsForContact('a b') === [] && count($urls) === $n);
+check('contacts by email', count($zc->contactsByEmail('A@x.org')) === 1 && strpos(end($urls), 'email=A%40x.org') !== false);
+check('payments for contact, newest first', array_column($zc->paymentsForContact('cont-aaaa1', 5), 'id') === ['new', 'old'] && strpos(end($urls), 'contact=cont-aaaa1') !== false);
+
+$tries = 0;
+try {
+    (new ZeffyClient('k', 'https://api.example', function () use (&$tries) { $tries++; return [503, '']; }))->interactive()->contact('cont-aaaa1');
+} catch (RuntimeException $e) {
+}
+check('interactive mode does not retry', $tries === 1);
+
+// ---- Client panel ----
+$html = ClientPanel::render(
+    'cont-aaaa1',
+    ['id' => 'cont-aaaa1', 'first_name' => 'Ann', 'last_name' => '<b>Lee</b>', 'email' => 'a@x.org', 'total_contribution' => 35000, 'donation_count' => 1, 'last_donation_date' => 1762300800],
+    [['id' => 'pay-1', 'amount' => 35000, 'created' => 1762300800, 'items' => [['rate_title' => 'Legacy (Yearly)']], 'recurring' => ['is_recurring' => true, 'status' => 'active', 'interval' => 'year', 'current_period_end' => '2027-11-05T00:00:00Z']],
+     ['id' => 'pay-2', 'amount' => 3500, 'created' => 1762000000, 'refund_status' => 'full']],
+    [],
+    ['pay-1' => 9217],
+    'clientssummary.php?userid=4',
+    'tok'
+);
+check('panel shows total paid', strpos($html, '$350.00') !== false && strpos($html, '1 payment(s)') !== false);
+check('panel links the invoice a payment paid', strpos($html, 'invoices.php?action=edit&id=9217') !== false);
+check('panel shows unrecorded and refunded payments', strpos($html, 'not recorded') !== false && strpos($html, 'refund: full') !== false);
+check('panel shows recurring plan with ISO date', strpos($html, 'paid through 2027-11-05') !== false);
+check('panel escapes Zeffy text', strpos($html, '<b>Lee</b>') === false && strpos($html, '&lt;b&gt;Lee') !== false);
+
+$html = ClientPanel::render('', null, [], [['id' => 'cont-aaaa1', 'email' => 'a@x.org', 'total_contribution' => 100], ['id' => 'bad id"><script>', 'email' => 'x']], [], 'clientssummary.php?userid=4', 'tok"x');
+check('unlinked panel offers a link button per valid suggestion', substr_count($html, 'name="zeffy_link_contact"') === 1 && strpos($html, 'value="cont-aaaa1"') !== false);
+check('unlinked panel escapes the token and drops bad ids', strpos($html, 'tok&quot;x') !== false && strpos($html, '<script>') === false);
+check('panel error shows only the message', strpos(ClientPanel::render('', null, [], [], [], '', '', 'Zeffy down'), 'Zeffy down') !== false);
 
 echo PHP_EOL . ($count - $failures) . "/$count passed" . PHP_EOL;
 exit($failures ? 1 : 0);

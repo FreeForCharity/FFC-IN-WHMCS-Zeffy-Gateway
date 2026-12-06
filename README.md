@@ -78,6 +78,24 @@ An item applied on its own is recorded with transaction ID `<Zeffy payment ID>:<
 payments are skipped. On the invoice, a client with several linked products sees one button per
 Zeffy page; with no links (or no link for that product) they see the default Zeffy form URL.
 
+## Client links and the Zeffy panel
+
+Each WHMCS client can be linked to one Zeffy contact. The link lives in an admin-only client
+custom field (default name **Zeffy contact ID**, set in the gateway's "Client field for Zeffy contact ID" setting).
+
+- **Matching.** When a payment's Zeffy contact is linked to a client, the reconciler uses that
+  client even if the payer used a different email. If no client is linked, it falls back to the
+  email. A contact linked to more than one client is flagged for review.
+- **Saving links.** Tick **Save contact links automatically** and every run stores the Zeffy contact ID on a
+  client whose email matched exactly one Zeffy payer. It creates the field if it is missing and
+  never overwrites a different ID (that is logged as "Needs review"). This works in Report only
+  mode too and changes no invoices.
+- **Client page panel.** The admin client summary page shows a Zeffy panel: the contact's total
+  paid, payment count and last payment date, any recurring plan with its paid-through date, and
+  the five latest payments with the WHMCS invoice each one paid (or "not recorded"). When the
+  client is not linked, it lists Zeffy contacts with the client's email and a **Link this contact**
+  button (needs the Edit Clients Details permission). Results are cached for 10 minutes.
+
 ## Tips
 
 - Ask clients to pay on Zeffy with the same email address they use in WHMCS. If they can't, add
