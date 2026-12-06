@@ -21,6 +21,8 @@ if (!defined('WHMCS')) {
 require_once __DIR__ . '/zeffy/lib/ZeffyClient.php';
 require_once __DIR__ . '/zeffy/lib/ProductLinks.php';
 require_once __DIR__ . '/zeffy/lib/Matcher.php';
+require_once __DIR__ . '/zeffy/lib/ContactLinks.php';
+require_once __DIR__ . '/zeffy/lib/ClientPanel.php';
 require_once __DIR__ . '/zeffy/lib/Reconciler.php';
 
 function zeffy_MetaData()
@@ -79,6 +81,20 @@ function zeffy_config()
                 . 'A product can have several lines (monthly and yearly rates). Invoices for a linked product show that page\'s button '
                 . 'and are only paid by a Zeffy payment for one of its rates. Leave blank to match by email and amount only.',
         ],
+        'contactField' => [
+            'FriendlyName' => 'Client field for Zeffy contact ID',
+            'Type' => 'text',
+            'Size' => '40',
+            'Default' => 'Zeffy contact ID',
+            'Description' => 'Admin-only client custom field that links a client to the Zeffy contact they pay as. '
+                . 'A linked client\'s payments match even from a different email. The client summary page shows their Zeffy activity.',
+        ],
+        'saveLinks' => [
+            'FriendlyName' => 'Save contact links automatically',
+            'Type' => 'yesno',
+            'Description' => 'When a Zeffy payment\'s email belongs to exactly one client, store its Zeffy contact ID on that client '
+                . '(creates the field if missing; never overwrites a different ID). Works in Report only mode too; it changes no invoices.',
+        ],
         'campaignIds' => [
             'FriendlyName' => 'Zeffy campaign IDs (optional)',
             'Type' => 'text',
@@ -102,7 +118,7 @@ function zeffy_config()
             'Type' => 'text',
             'Size' => '5',
             'Default' => '7',
-            'Description' => 'How far back each run reads Zeffy payments. Re-reading is safe: a Zeffy payment ID is never applied twice.',
+            'Description' => 'How far back each run reads Zeffy payments (1 to 400). Re-reading is safe: a Zeffy payment ID is never applied twice.',
         ],
         'sendEmail' => [
             'FriendlyName' => 'Send WHMCS payment confirmation',
