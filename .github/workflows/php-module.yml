@@ -24,7 +24,7 @@ jobs:
         run: php tests/php/run.php
       - name: Build module zip
         run: zip -r FFC-IN-WHMCS-Zeffy-Gateway.zip modules includes LICENSE
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: matrix.php == '8.3'
         with:
           name: FFC-IN-WHMCS-Zeffy-Gateway
