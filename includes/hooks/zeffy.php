@@ -115,6 +115,7 @@ if (class_exists('\WHMCS\Module\AbstractWidget')) {
             $labels = [
                 'apply' => ($data['mode'] ?? '') === 'apply' ? 'Paid' : 'Would pay',
                 'already_applied' => 'Already recorded',
+                'refunded_after_apply' => 'Needs review: refunded in Zeffy after it was recorded',
                 'not_succeeded' => 'Not succeeded',
                 'refunded' => 'Refunded',
                 'other_campaign' => 'Other campaign',
