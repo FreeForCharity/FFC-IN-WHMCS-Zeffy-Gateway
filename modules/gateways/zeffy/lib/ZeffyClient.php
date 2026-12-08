@@ -13,12 +13,22 @@ class ZeffyClient
     private string $baseUrl;
     /** @var callable|null Injectable transport for tests: fn(string $url, array $headers): array{int, string} */
     private $transport;
+    private int $attempts = 5;
+    private int $timeout = 30;
 
     public function __construct(string $apiKey, string $baseUrl = 'https://api.zeffy.com', ?callable $transport = null)
     {
         $this->apiKey = $apiKey;
         $this->baseUrl = rtrim($baseUrl, '/');
         $this->transport = $transport;
+    }
+
+    /** For admin pages: fail fast (one try, short timeout) instead of retrying for minutes. */
+    public function interactive(): self
+    {
+        $this->attempts = 1;
+        $this->timeout = 8;
+        return $this;
     }
 
     /**
@@ -46,17 +56,71 @@ class ZeffyClient
         return $all;
     }
 
+    /** One Zeffy contact (donor/buyer) by ID, or null if Zeffy has no such contact. */
+    public function contact(string $id): ?array
+    {
+        if (!self::isId($id)) {
+            return null;
+        }
+        try {
+            $c = $this->get('/api/v1/contacts/' . rawurlencode($id), []);
+        } catch (\RuntimeException $e) {
+            if (strpos($e->getMessage(), 'HTTP 404') !== false) {
+                return null;
+            }
+            throw $e;
+        }
+        return isset($c['id']) ? $c : null;
+    }
+
+    /**
+     * Zeffy contacts with this exact email (normally zero or one).
+     *
+     * @return array<int, array>
+     */
+    public function contactsByEmail(string $email): array
+    {
+        $email = trim($email);
+        if ($email === '' || strpos($email, '@') === false) {
+            return [];
+        }
+        $page = $this->get('/api/v1/contacts', ['email' => $email, 'limit' => 10]);
+        return isset($page['data']) && is_array($page['data']) ? array_values($page['data']) : [];
+    }
+
+    /**
+     * The most recent payments made by one Zeffy contact, newest first.
+     *
+     * @return array<int, array>
+     */
+    public function paymentsForContact(string $id, int $limit = 5): array
+    {
+        if (!self::isId($id)) {
+            return [];
+        }
+        $page = $this->get('/api/v1/payments', ['contact' => $id, 'limit' => max(1, min(100, $limit))]);
+        $rows = isset($page['data']) && is_array($page['data']) ? array_values($page['data']) : [];
+        usort($rows, fn ($a, $b) => (int) ($b['created'] ?? 0) <=> (int) ($a['created'] ?? 0));
+        return array_slice($rows, 0, $limit);
+    }
+
+    /** Zeffy IDs are UUIDs; accept only plain ID characters so an ID can never change the request. */
+    public static function isId(string $id): bool
+    {
+        return (bool) preg_match('/^[A-Za-z0-9_-]{6,64}$/', $id);
+    }
+
     private function get(string $path, array $query): array
     {
-        $url = $this->baseUrl . $path . '?' . http_build_query($query);
+        $url = $this->baseUrl . $path . ($query ? '?' . http_build_query($query) : '');
         $headers = ['Authorization: Bearer ' . $this->apiKey, 'Accept: application/json'];
 
-        for ($attempt = 1; $attempt <= 5; $attempt++) {
+        for ($attempt = 1; $attempt <= $this->attempts; $attempt++) {
             [$status, $body] = $this->transport
                 ? ($this->transport)($url, $headers)
                 : $this->curl($url, $headers);
 
-            if ($status === 429 || $status >= 500) {
+            if (($status === 429 || $status >= 500) && $attempt < $this->attempts) {
                 sleep(min(30, 2 ** $attempt));
                 continue;
             }
@@ -72,7 +136,7 @@ class ZeffyClient
             }
             return $json;
         }
-        throw new \RuntimeException('Zeffy API kept failing after 5 attempts.');
+        throw new \RuntimeException('Zeffy API kept failing after ' . $this->attempts . ' attempts.');
     }
 
     private function curl(string $url, array $headers): array
@@ -81,7 +145,7 @@ class ZeffyClient
         curl_setopt_array($ch, [
             CURLOPT_RETURNTRANSFER => true,
             CURLOPT_HTTPHEADER => $headers,
-            CURLOPT_TIMEOUT => 30,
+            CURLOPT_TIMEOUT => $this->timeout,
             CURLOPT_USERAGENT => 'FFC-IN-WHMCS-Zeffy-Gateway',
         ]);
         $body = curl_exec($ch);
