@@ -27,14 +27,17 @@ that:
 4. **Run now from the dashboard.** A "Zeffy payments" admin dashboard widget shows the last run
    (what was paid, what would be paid in Report only mode, and what needs review) and has a
    **Run Zeffy reconcile now** button.
-5. **Nothing guessed.** A payment from an unknown email, an email shared by two clients, or an
+5. **Webhooks (optional).** With a webhook set up in Zeffy, an invoice is marked paid within
+   moments of the payment instead of at the next daily run. The daily run keeps going as a safety
+   net. See [Webhooks](#webhooks).
+6. **Nothing guessed.** A payment from an unknown email, an email shared by two clients, or an
    amount that matches no invoice is written to the Gateway Log as "Needs review" for a person to
    handle.
 
 ## Install
 
-1. Copy `modules/gateways/zeffy.php`, `modules/gateways/zeffy/` and `includes/hooks/zeffy.php` into
-   your WHMCS root.
+1. Copy `modules/gateways/zeffy.php`, `modules/gateways/zeffy/`, `modules/gateways/callback/zeffy.php`
+   and `includes/hooks/zeffy.php` into your WHMCS root.
 2. In **System Settings > Payment Gateways > All Payment Gateways**, activate **Zeffy**.
 3. Fill in:
    - **Zeffy form URL**: the public Zeffy page clients pay on.
@@ -43,6 +46,7 @@ that:
    - **Product links** (optional, recommended when you sell more than one thing on Zeffy).
    - **Campaign IDs** (optional, recommended): limit matching to the Zeffy campaigns that bill
      WHMCS services, so a donation of the same amount never pays an invoice.
+   - **Webhook secret** (optional, recommended): see [Webhooks](#webhooks).
    - **Reconciliation mode**: start with **Report only**, check **Billing > Gateway Log**, then
      switch to **Apply**.
 4. Untick **Show on Order Form** if you only want existing clients moved to Zeffy.
@@ -95,6 +99,39 @@ custom field (default name **Zeffy contact ID**, set in the gateway's "Client fi
   the five latest payments with the WHMCS invoice each one paid (or "not recorded"). When the
   client is not linked, it lists Zeffy contacts with the client's email and a **Link this contact**
   button (needs the Edit Clients Details permission). Results are cached for 10 minutes.
+
+## Webhooks
+
+Zeffy can call your WHMCS the moment a payment is made or changes (events `payment.completed`,
+`payment.created`, `payment.updated` and `payment.deleted`; contact events are ignored).
+
+1. Make a random secret of at least 24 characters with no spaces, for example `openssl rand -hex 32`,
+   and paste it into the gateway's **Webhook secret** setting.
+2. In Zeffy, the account Owner opens **Settings > Integrations** and adds a webhook to
+   `https://<your WHMCS>/modules/gateways/callback/zeffy.php?key=<your secret>`. If the query string
+   can't be kept, use `https://<your WHMCS>/modules/gateways/callback/zeffy.php/<your secret>`.
+3. Make a test payment while the mode is **Report only** and check **Billing > Gateway Log** for a
+   "Would apply" line within a minute.
+
+How a delivery is handled:
+
+- **Only the payment ID is taken from Zeffy's message.** The payment is read again from the Zeffy API
+  with your key and goes through the same matching as the daily run, in the same mode (Off, Report
+  only or Apply). A forged or replayed call can at most make the module re-check a real payment.
+- **Never twice.** A Zeffy payment ID is recorded once (transaction ID check), and webhooks, the cron
+  and **Run now** share one database lock. If a run is already going, the endpoint answers 503 so
+  Zeffy delivers again.
+- **Refunds and disputes** arrive as `payment.updated`. If the payment was already recorded on an
+  invoice, it is logged once as "Needs review: refunded in Zeffy after it was recorded in WHMCS",
+  with the refunded amount. The module never reverses a WHMCS payment itself.
+- **Deleted payments** that were recorded are logged as "Needs review" the same way.
+- **Unknown message shape.** If the message carries no payment ID the module recognizes, or Zeffy
+  doesn't return the payment by ID, it reconciles the usual look-back window instead, so the invoice
+  is still paid right away.
+- **Zeffy unreachable.** The endpoint answers 503 so Zeffy retries, and the daily run catches up.
+
+The secret is part of the webhook address, so it can appear in your web server's access log. Keep
+that log private, and change the secret (in WHMCS and in Zeffy) if it ever leaks.
 
 ## Tips
 

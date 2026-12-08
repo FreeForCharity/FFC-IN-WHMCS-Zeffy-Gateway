@@ -12,6 +12,8 @@
  *  4. A checkout with several items (e.g. hosting + social media) that matches no single invoice:
  *     match each item on its own, by its rate's product and its amount.
  *  5. Anything else is left for a person and logged with the reason.
+ *  A payment already recorded in WHMCS that Zeffy has since refunded (in part or in full) is
+ *  flagged for a person too: the module never reverses a WHMCS payment on its own.
  *
  * @license Apache-2.0
  */
@@ -22,6 +24,7 @@ class Matcher
 {
     public const APPLY = 'apply';
     public const ALREADY_APPLIED = 'already_applied';
+    public const REFUNDED_AFTER_APPLY = 'refunded_after_apply';
     public const NOT_SUCCEEDED = 'not_succeeded';
     public const REFUNDED = 'refunded';
     public const OTHER_CAMPAIGN = 'other_campaign';
@@ -75,7 +78,10 @@ class Matcher
             ];
 
             if (isset($appliedTransIds[$id]) || self::anyItemApplied($id, $items, $appliedTransIds)) {
-                $decisions[] = $base + ['action' => self::ALREADY_APPLIED];
+                $refund = strtolower((string) ($p['refund_status'] ?? 'none'));
+                $decisions[] = in_array($refund, ['', 'none'], true)
+                    ? $base + ['action' => self::ALREADY_APPLIED]
+                    : $base + ['action' => self::REFUNDED_AFTER_APPLY, 'refund_status' => $refund, 'refunded' => self::refundedDollars($p)];
                 continue;
             }
             if (strtolower((string) ($p['status'] ?? '')) !== 'succeeded') {
@@ -191,6 +197,18 @@ class Matcher
             }
         }
         return false;
+    }
+
+    /** Total of the payment's succeeded refunds, in dollars. */
+    private static function refundedDollars(array $p): float
+    {
+        $cents = 0;
+        foreach ((array) ($p['refunds'] ?? []) as $r) {
+            if (is_array($r) && strtolower((string) ($r['status'] ?? '')) === 'succeeded') {
+                $cents += (int) ($r['amount'] ?? 0);
+            }
+        }
+        return self::dollars($cents);
     }
 
     private static function rateTitles(array $items): array

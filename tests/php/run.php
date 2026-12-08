@@ -6,11 +6,13 @@
 require __DIR__ . '/../../modules/gateways/zeffy/lib/ProductLinks.php';
 require __DIR__ . '/../../modules/gateways/zeffy/lib/Matcher.php';
 require __DIR__ . '/../../modules/gateways/zeffy/lib/ZeffyClient.php';
+require __DIR__ . '/../../modules/gateways/zeffy/lib/Webhook.php';
 require __DIR__ . '/../../modules/gateways/zeffy/lib/ClientPanel.php';
 
 use ZeffyWhmcs\ClientPanel;
 use ZeffyWhmcs\Matcher;
 use ZeffyWhmcs\ProductLinks;
+use ZeffyWhmcs\Webhook;
 use ZeffyWhmcs\ZeffyClient;
 
 $failures = 0;
@@ -142,6 +144,67 @@ check('items that add up to more than was paid (discount) are never split', coun
 
 $d = Matcher::decide([pay('q8', 3500, 'nobody@x.org', 100)], $clients, $lunpaid, [], [], $links);
 check('no-client row carries the buyer email for review', $d[0]['action'] === Matcher::NO_CLIENT && $d[0]['email'] === 'nobody@x.org');
+
+// ---- Webhooks ----
+$uuid = '3f2c1a9e-8b7d-4c6e-9f10-2a3b4c5d6e7f';
+$w = Webhook::parse(json_encode(['type' => 'payment.updated', 'data' => ['id' => $uuid]]));
+check('webhook reads event and data.id', $w['ok'] && $w['event'] === 'payment.updated' && $w['payment_id'] === $uuid);
+$w = Webhook::parse(json_encode(['event' => 'Payment.Completed', 'id' => 'evt_123456', 'data' => ['object' => ['id' => $uuid, 'amount' => 3500]]]));
+check('webhook reads data.object.id, not the event id', $w['event'] === 'payment.completed' && $w['payment_id'] === $uuid);
+$w = Webhook::parse(json_encode(['type' => 'payment.updated', 'payment_id' => $uuid]));
+check('webhook reads a bare payment_id', $w['payment_id'] === $uuid);
+$w = Webhook::parse(json_encode(['object' => 'payment', 'id' => $uuid]));
+check('webhook reads a body that is itself a payment', $w['payment_id'] === $uuid);
+$w = Webhook::parse(json_encode(['type' => 'payment.updated', 'id' => $uuid]));
+check('a top-level id alone is not taken as the payment id', $w['ok'] && $w['payment_id'] === '');
+$w = Webhook::parse(json_encode(['type' => 'payment.updated', 'data' => ['id' => '../../admin?x=1']]));
+check('an id with path or query characters is refused', $w['payment_id'] === '');
+check('a non-JSON body is refused', Webhook::parse('not json')['ok'] === false);
+check('contact events are ignored', !Webhook::isPaymentEvent('contact.updated') && Webhook::isPaymentEvent('payment.deleted') && Webhook::isPaymentEvent(''));
+
+$secret = str_repeat('a1', 16);
+check('a short secret leaves webhooks off', Webhook::secret(['webhookSecret' => 'short']) === '' && Webhook::secret(['webhookSecret' => " $secret "]) === $secret);
+check('the right secret is accepted', Webhook::authorized($secret, $secret));
+check('a wrong or empty secret is refused', !Webhook::authorized($secret . 'x', $secret) && !Webhook::authorized('', $secret) && !Webhook::authorized('', ''));
+check('secret is read from ?key=', Webhook::givenSecret(['key' => $secret], '') === $secret);
+check('secret is read from the path', Webhook::givenSecret([], '/' . $secret) === $secret && Webhook::givenSecret([], '/a/b') === '');
+check('an array key is not a secret', Webhook::givenSecret(['key' => ['x']], '') === '');
+
+// Fetch one payment by ID.
+$seen = [];
+$one = function (string $url) use (&$seen, $uuid) {
+    $seen[] = $url;
+    return [200, json_encode(['id' => $uuid, 'amount' => 3500, 'status' => 'succeeded'])];
+};
+$got = (new ZeffyClient('k', 'https://api.example', $one))->payment($uuid);
+check('payment by id reads /api/v1/payments/{id}', $got['id'] === $uuid && $seen[0] === 'https://api.example/api/v1/payments/' . $uuid);
+check('payment by id refuses a bad id without calling', (new ZeffyClient('k', 'https://api.example', function () {
+    throw new RuntimeException('should not be called');
+}))->payment('bad id/..') === null);
+check('payment by id returns null on 404', (new ZeffyClient('k', 'https://api.example', fn () => [404, '']))->payment($uuid) === null);
+check('payment by id refuses a different payment', (new ZeffyClient('k', 'https://api.example', fn () => [200, json_encode(['id' => 'other-payment-id'])]))->payment($uuid) === null);
+check('payment by id unwraps data', (new ZeffyClient('k', 'https://api.example', fn () => [200, json_encode(['data' => ['id' => $uuid]])]))->payment($uuid)['id'] === $uuid);
+$tries = 0;
+$threw = false;
+try {
+    (new ZeffyClient('k', 'https://api.example', function () use (&$tries) {
+        $tries++;
+        return [503, ''];
+    }))->interactive()->payment($uuid);
+} catch (RuntimeException $e) {
+    $threw = true;
+}
+check('interactive mode tries once and does not wait', $threw && $tries === 1);
+
+// Refund of a payment that was already recorded.
+$p = pay('r1', 3500, 'a@x.org', 100) + ['refund_status' => 'partial', 'refunds' => [['amount' => 1000, 'status' => 'succeeded'], ['amount' => 500, 'status' => 'failed']]];
+$d = Matcher::decide([$p], $clients, $unpaid, ['r1' => true]);
+check('refund after recording is flagged with the refunded amount', $d[0]['action'] === Matcher::REFUNDED_AFTER_APPLY && $d[0]['refund_status'] === 'partial' && $d[0]['refunded'] === 10.0);
+$p = pay('r2', 13500, 'a@x.org', 100) + ['refund_status' => 'full', 'items' => [itm('h', 3500, 'x'), itm('s', 10000, 'y')]];
+$d = Matcher::decide([$p], $clients, $unpaid, ['r2:s' => true]);
+check('refund of a split payment is flagged', count($d) === 1 && $d[0]['action'] === Matcher::REFUNDED_AFTER_APPLY);
+$d = Matcher::decide([pay('r3', 3500, 'a@x.org', 100) + ['refund_status' => 'none']], $clients, $unpaid, ['r3' => true]);
+check('a recorded payment with no refund stays already applied', $d[0]['action'] === Matcher::ALREADY_APPLIED);
 
 // ---- Client to Zeffy contact links ----
 $byContact = ['cont-aaaa1' => [10], 'cont-shared' => [11, 12]];

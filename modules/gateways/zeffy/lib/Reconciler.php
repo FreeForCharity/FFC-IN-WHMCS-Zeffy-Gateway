@@ -15,10 +15,31 @@ class Reconciler
     public const GATEWAY = 'zeffy';
 
     /**
+     * Reads the last few days of Zeffy payments (the "Look back" setting) and reconciles them.
+     *
      * @param array $settings Gateway settings from getGatewayVariables('zeffy').
-     * @return array{mode: string, decisions: array, applied: int, linked: int, errors: string[]}
+     * @param int $lockWaitSeconds How long to wait for a run already in progress (0 = give up at once).
+     * @return array{mode: string, decisions: array, applied: int, linked: int, errors: string[], busy?: bool}
      */
-    public static function run(array $settings): array
+    public static function run(array $settings, int $lockWaitSeconds = 0): array
+    {
+        return self::runWith($settings, null, $lockWaitSeconds);
+    }
+
+    /**
+     * Same as run(), for payments already read from Zeffy (a webhook re-reads its one payment by
+     * ID). Waits up to $lockWaitSeconds for a run already in progress; the result's 'busy' is true
+     * when it is still running, so the caller can ask Zeffy to deliver again later.
+     *
+     * @param array<int, array> $payments
+     * @return array{mode: string, decisions: array, applied: int, linked: int, errors: string[], busy?: bool}
+     */
+    public static function runPayments(array $settings, array $payments, int $lockWaitSeconds = 10): array
+    {
+        return self::runWith($settings, $payments, $lockWaitSeconds);
+    }
+
+    private static function runWith(array $settings, ?array $payments, int $lockWaitSeconds): array
     {
         $mode = (string) ($settings['mode'] ?? 'report');
         $result = ['mode' => $mode, 'decisions' => [], 'applied' => 0, 'linked' => 0, 'errors' => []];
@@ -27,19 +48,20 @@ class Reconciler
             return $result;
         }
 
-        // One run at a time (cron and a Run-now click must never apply the same payment twice).
-        if (!self::lock()) {
+        // One run at a time (cron, a Run-now click and webhooks must never apply the same payment twice).
+        if (!self::lock($lockWaitSeconds)) {
             $result['errors'][] = 'Another Zeffy reconciliation is already running; try again in a minute.';
+            $result['busy'] = true;
             return $result;
         }
         try {
-            return self::runLocked($settings, $mode, $apiKey, $result);
+            return self::runLocked($settings, $mode, $apiKey, $result, $payments);
         } finally {
             self::unlock();
         }
     }
 
-    private static function runLocked(array $settings, string $mode, string $apiKey, array $result): array
+    private static function runLocked(array $settings, string $mode, string $apiKey, array $result, ?array $payments = null): array
     {
         $days = max(1, min(400, (int) ($settings['lookbackDays'] ?? 7)));
         $campaigns = array_values(array_filter(array_map('trim', explode(',', (string) ($settings['campaignIds'] ?? '')))));
@@ -49,7 +71,7 @@ class Reconciler
         }
 
         try {
-            $payments = (new ZeffyClient($apiKey))->paymentsSince(time() - $days * 86400);
+            $payments = $payments ?? (new ZeffyClient($apiKey))->paymentsSince(time() - $days * 86400);
         } catch (\Throwable $e) {
             $result['errors'][] = $e->getMessage();
             logTransaction(self::GATEWAY, ['error' => $e->getMessage()], 'Reconcile failed');
@@ -106,6 +128,13 @@ class Reconciler
         $result['decisions'] = $decisions;
 
         foreach ($decisions as $d) {
+            if ($d['action'] === Matcher::REFUNDED_AFTER_APPLY) {
+                // Flag each refund once (per refund status), not on every run that re-reads the payment.
+                if (self::firstRefundFlag((string) $d['payment_id'], (string) $d['refund_status'])) {
+                    logTransaction(self::GATEWAY, $d, 'Needs review: refunded in Zeffy after it was recorded in WHMCS');
+                }
+                continue;
+            }
             if ($d['action'] !== Matcher::APPLY) {
                 if (!in_array($d['action'], [Matcher::ALREADY_APPLIED, Matcher::OTHER_CAMPAIGN, Matcher::NOT_SUCCEEDED, Matcher::REFUNDED], true)) {
                     logTransaction(self::GATEWAY, $d, 'Needs review: ' . $d['action']);
@@ -141,15 +170,50 @@ class Reconciler
         return $result;
     }
 
-    private static function lock(): bool
+    private static function lock(int $waitSeconds = 0): bool
     {
-        $row = Capsule::selectOne("SELECT GET_LOCK('zeffy_whmcs_reconcile', 0) AS l");
+        $row = Capsule::selectOne("SELECT GET_LOCK('zeffy_whmcs_reconcile', ?) AS l", [max(0, min(30, $waitSeconds))]);
         return (int) ($row->l ?? 0) === 1;
     }
 
     private static function unlock(): void
     {
         Capsule::selectOne("SELECT RELEASE_LOCK('zeffy_whmcs_reconcile') AS l");
+    }
+
+    /**
+     * True the first time a refund of this payment (with this refund status) is seen, so the
+     * Gateway Log gets one "Needs review" line per refund rather than one per run.
+     */
+    private static function firstRefundFlag(string $paymentId, string $refundStatus): bool
+    {
+        if (!class_exists('\\WHMCS\\Config\\Setting')) {
+            return true;
+        }
+        $seen = json_decode((string) \WHMCS\Config\Setting::getValue('ZeffyRefundFlags'), true);
+        $seen = is_array($seen) ? $seen : [];
+        if (($seen[$paymentId] ?? '') === $refundStatus) {
+            return false;
+        }
+        $seen[$paymentId] = $refundStatus;
+        $seen = array_slice($seen, -500, null, true); // keep the setting small
+        \WHMCS\Config\Setting::setValue('ZeffyRefundFlags', json_encode($seen));
+        return true;
+    }
+
+    /**
+     * A payment Zeffy reports as deleted: if it was recorded in WHMCS, flag it for a person.
+     * Returns true when it had been recorded.
+     */
+    public static function flagDeleted(string $paymentId): bool
+    {
+        $ids = array_keys(self::appliedTransIds([$paymentId]));
+        $ids = array_merge($ids, Capsule::table('tblaccounts')->where('transid', 'like', addcslashes($paymentId, '%_\\') . ':%')->pluck('transid')->all());
+        if (!$ids) {
+            return false;
+        }
+        logTransaction(self::GATEWAY, ['payment_id' => $paymentId, 'trans_ids' => $ids], 'Needs review: deleted in Zeffy after it was recorded in WHMCS');
+        return true;
     }
 
     /** The API key from the gateway settings (WHMCS stores password fields encrypted). */
