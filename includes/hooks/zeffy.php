@@ -32,11 +32,12 @@ function zeffy_hook_run(array $settings, string $trigger): array
     $result = \ZeffyWhmcs\Reconciler::run($settings);
     if ($result['mode'] !== 'off') {
         logActivity(sprintf(
-            'Zeffy reconcile (%s, %s): %d decisions, %d applied, %d errors',
+            'Zeffy reconcile (%s, %s): %d decisions, %d applied, %d contacts linked, %d errors',
             $result['mode'],
             $trigger,
             count($result['decisions']),
             $result['applied'],
+            $result['linked'] ?? 0,
             count($result['errors'])
         ));
     }
@@ -46,6 +47,7 @@ function zeffy_hook_run(array $settings, string $trigger): array
     $summary = [
         'mode' => $result['mode'],
         'applied' => $result['applied'],
+        'linked' => $result['linked'] ?? 0,
         'total' => count($result['decisions']),
         'more' => max(0, count($shown) - 50),
         'errors' => array_slice($result['errors'], 0, 20),
@@ -68,6 +70,116 @@ add_hook('DailyCronJob', 1, function () {
     $settings = zeffy_hook_settings();
     if ($settings !== null) {
         zeffy_hook_run($settings, 'cron');
+    }
+});
+
+/**
+ * Zeffy panel on the admin client summary page: the linked Zeffy contact (total paid, last
+ * payment, recurring plan, recent payments and which WHMCS invoice each one paid), or, when the
+ * client is not linked yet, Zeffy contacts with the client's email and a button to link one.
+ */
+add_hook('AdminAreaClientSummaryPage', 1, function ($vars) {
+    $clientId = (int) ($vars['userid'] ?? 0);
+    $settings = $clientId > 0 ? zeffy_hook_settings() : null;
+    if ($settings === null) {
+        return '';
+    }
+    $apiKey = \ZeffyWhmcs\Reconciler::apiKey($settings);
+    if ($apiKey === '') {
+        return '';
+    }
+    $formAction = 'clientssummary.php?userid=' . $clientId;
+    $token = function_exists('generate_token') ? generate_token('plain') : '';
+    $fieldName = \ZeffyWhmcs\ContactLinks::fieldName($settings);
+    $cacheKey = 'ZeffyClientPanel' . $clientId;
+    $cache = class_exists('\WHMCS\TransientData') ? \WHMCS\TransientData::getInstance() : null;
+    $notice = '';
+    $error = '';
+
+    try {
+        // "Link this contact" button.
+        $linkId = trim((string) ($_POST['zeffy_link_contact'] ?? ''));
+        if ($linkId !== '') {
+            if (function_exists('check_token')) {
+                check_token('WHMCS.admin.default');
+            }
+            if (function_exists('checkPermission') && !checkPermission('Edit Clients Details', true)) {
+                $error = 'You need the Edit Clients Details permission to link a Zeffy contact.';
+            } elseif (!\ZeffyWhmcs\ZeffyClient::isId($linkId)) {
+                $error = 'That is not a valid Zeffy contact ID.';
+            } else {
+                $fieldId = \ZeffyWhmcs\ContactLinks::fieldId($fieldName, true);
+                $status = $fieldId ? \ZeffyWhmcs\ContactLinks::save($fieldId, $clientId, $linkId, true) : '';
+                if (in_array($status, [\ZeffyWhmcs\ContactLinks::SAVED, \ZeffyWhmcs\ContactLinks::SAME], true)) {
+                    $notice = 'Linked to Zeffy contact ' . $linkId . '.';
+                    logActivity('Linked Zeffy contact ' . $linkId . ' to client', $clientId);
+                    if ($cache) {
+                        $cache->delete($cacheKey);
+                    }
+                } else {
+                    $error = 'Could not save the Zeffy contact ID.';
+                }
+            }
+            if ($error !== '') {
+                return \ZeffyWhmcs\ClientPanel::render('', null, [], [], [], $formAction, $token, $error);
+            }
+        }
+
+        $fieldId = \ZeffyWhmcs\ContactLinks::fieldId($fieldName, false);
+        $linkedId = $fieldId ? trim(\ZeffyWhmcs\ContactLinks::get($fieldId, $clientId)) : '';
+
+        $data = null;
+        if ($cache) {
+            $raw = $cache->retrieve($cacheKey);
+            $data = $raw ? json_decode($raw, true) : null;
+            if (!is_array($data) || ($data['linked'] ?? null) !== $linkedId) {
+                $data = null;
+            }
+        }
+        if ($data === null) {
+            $zeffy = (new \ZeffyWhmcs\ZeffyClient($apiKey))->interactive();
+            $data = ['linked' => $linkedId, 'contact' => null, 'payments' => [], 'suggestions' => []];
+            if ($linkedId !== '') {
+                $data['contact'] = $zeffy->contact($linkedId);
+                if ($data['contact'] !== null) {
+                    $data['payments'] = $zeffy->paymentsForContact($linkedId, 5);
+                }
+            }
+            if ($data['contact'] === null) {
+                $email = (string) \WHMCS\Database\Capsule::table('tblclients')->where('id', $clientId)->value('email');
+                if ($email !== '') {
+                    $data['suggestions'] = $zeffy->contactsByEmail($email);
+                }
+            }
+            if ($cache) {
+                $json = json_encode($data, JSON_INVALID_UTF8_SUBSTITUTE);
+                if ($json !== false) {
+                    $cache->store($cacheKey, $json, 600);
+                }
+            }
+        }
+
+        // WHMCS invoices paid through Zeffy, keyed by the payment ID the reconciler stores as transid.
+        $invoiceByTransId = [];
+        foreach (\WHMCS\Database\Capsule::table('tblaccounts')
+            ->where('gateway', 'zeffy')->where('userid', $clientId)->where('invoiceid', '>', 0)
+            ->get(['transid', 'invoiceid']) as $row) {
+            $invoiceByTransId[(string) $row->transid] = (int) $row->invoiceid;
+        }
+
+        return \ZeffyWhmcs\ClientPanel::render(
+            $linkedId,
+            $data['contact'],
+            (array) $data['payments'],
+            (array) $data['suggestions'],
+            $invoiceByTransId,
+            $formAction,
+            $token,
+            '',
+            $notice
+        );
+    } catch (\Throwable $e) {
+        return \ZeffyWhmcs\ClientPanel::render('', null, [], [], [], $formAction, $token, 'Zeffy is not reachable right now (' . $e->getMessage() . ').');
     }
 });
 
@@ -105,7 +217,8 @@ if (class_exists('\WHMCS\Module\AbstractWidget')) {
             $out = '<div class="widget-content-padded">';
             if (!empty($data['ran_at'])) {
                 $out .= '<p>Last run: <strong>' . $h($data['ran_at']) . '</strong> (' . $h($data['trigger'] ?? '') . ', mode <strong>'
-                    . $h($data['mode'] ?? '') . '</strong>), ' . (int) ($data['applied'] ?? 0) . ' applied.</p>';
+                    . $h($data['mode'] ?? '') . '</strong>), ' . (int) ($data['applied'] ?? 0) . ' applied'
+                    . (!empty($data['linked']) ? ', ' . (int) $data['linked'] . ' client(s) linked to Zeffy contacts' : '') . '.</p>';
             } else {
                 $out .= '<p>No run yet.</p>';
             }

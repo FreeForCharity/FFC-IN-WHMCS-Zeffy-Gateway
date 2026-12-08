@@ -19,7 +19,7 @@ class Reconciler
      *
      * @param array $settings Gateway settings from getGatewayVariables('zeffy').
      * @param int $lockWaitSeconds How long to wait for a run already in progress (0 = give up at once).
-     * @return array{mode: string, decisions: array, applied: int, errors: string[], busy?: bool}
+     * @return array{mode: string, decisions: array, applied: int, linked: int, errors: string[], busy?: bool}
      */
     public static function run(array $settings, int $lockWaitSeconds = 0): array
     {
@@ -32,7 +32,7 @@ class Reconciler
      * when it is still running, so the caller can ask Zeffy to deliver again later.
      *
      * @param array<int, array> $payments
-     * @return array{mode: string, decisions: array, applied: int, errors: string[], busy?: bool}
+     * @return array{mode: string, decisions: array, applied: int, linked: int, errors: string[], busy?: bool}
      */
     public static function runPayments(array $settings, array $payments, int $lockWaitSeconds = 10): array
     {
@@ -42,7 +42,7 @@ class Reconciler
     private static function runWith(array $settings, ?array $payments, int $lockWaitSeconds): array
     {
         $mode = (string) ($settings['mode'] ?? 'report');
-        $result = ['mode' => $mode, 'decisions' => [], 'applied' => 0, 'errors' => []];
+        $result = ['mode' => $mode, 'decisions' => [], 'applied' => 0, 'linked' => 0, 'errors' => []];
         $apiKey = self::apiKey($settings);
         if ($mode === 'off' || $apiKey === '') {
             return $result;
@@ -63,7 +63,7 @@ class Reconciler
 
     private static function runLocked(array $settings, string $mode, string $apiKey, array $result, ?array $payments = null): array
     {
-        $days = max(1, min(90, (int) ($settings['lookbackDays'] ?? 7)));
+        $days = max(1, min(400, (int) ($settings['lookbackDays'] ?? 7)));
         $campaigns = array_values(array_filter(array_map('trim', explode(',', (string) ($settings['campaignIds'] ?? '')))));
         $links = ProductLinks::parse((string) ($settings['productLinks'] ?? ''));
         foreach ($links->errors as $err) {
@@ -92,12 +92,39 @@ class Reconciler
             }
         }
 
+        $contactIds = [];
+        foreach ($payments as $p) {
+            if (!empty($p['contact']) && ZeffyClient::isId((string) $p['contact'])) {
+                $contactIds[] = (string) $p['contact'];
+            }
+        }
+        $saveLinks = !empty($settings['saveLinks']);
+        $fieldId = ContactLinks::fieldId(ContactLinks::fieldName($settings), $saveLinks);
+        $clientsByContact = $fieldId ? ContactLinks::clientsByContact($fieldId, array_values(array_unique($contactIds))) : [];
+
         $clientsByEmail = self::clientsByEmail(array_values(array_unique($emails)));
-        $clientIds = array_values(array_unique(array_merge([], ...array_values($clientsByEmail ?: [[]]))));
+        $clientIds = array_values(array_unique(array_merge([], ...array_values(($clientsByEmail + $clientsByContact) ?: [[]]))));
         $unpaid = self::unpaidZeffyInvoices($clientIds);
         $applied = self::appliedTransIds($ids);
 
-        $decisions = Matcher::decide($payments, $clientsByEmail, $unpaid, $applied, $campaigns, $links);
+        $decisions = Matcher::decide($payments, $clientsByEmail, $unpaid, $applied, $campaigns, $links, $clientsByContact);
+
+        // Remember which Zeffy contact each client pays as, so later payments match even from another email.
+        if ($saveLinks && $fieldId) {
+            foreach ($decisions as $i => $d) {
+                if (($d['matched_by'] ?? '') !== 'email' || empty($d['client_id']) || empty($d['contact_id'])) {
+                    continue;
+                }
+                $status = ContactLinks::save($fieldId, (int) $d['client_id'], (string) $d['contact_id']);
+                $decisions[$i]['link'] = $status;
+                if ($status === ContactLinks::SAVED) {
+                    $result['linked']++;
+                    logTransaction(self::GATEWAY, $d, 'Linked Zeffy contact to client');
+                } elseif ($status === ContactLinks::DIFFERS) {
+                    logTransaction(self::GATEWAY, $d, 'Needs review: client is linked to a different Zeffy contact');
+                }
+            }
+        }
         $result['decisions'] = $decisions;
 
         foreach ($decisions as $d) {

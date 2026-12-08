@@ -80,6 +80,54 @@ class ZeffyClient
         return (isset($p['id']) && (string) $p['id'] === $id) ? $p : null;
     }
 
+    /** One Zeffy contact (donor/buyer) by ID, or null if Zeffy has no such contact. */
+    public function contact(string $id): ?array
+    {
+        if (!self::isId($id)) {
+            return null;
+        }
+        try {
+            $c = $this->get('/api/v1/contacts/' . rawurlencode($id), []);
+        } catch (\RuntimeException $e) {
+            if (strpos($e->getMessage(), 'HTTP 404') !== false) {
+                return null;
+            }
+            throw $e;
+        }
+        return isset($c['id']) ? $c : null;
+    }
+
+    /**
+     * Zeffy contacts with this exact email (normally zero or one).
+     *
+     * @return array<int, array>
+     */
+    public function contactsByEmail(string $email): array
+    {
+        $email = trim($email);
+        if ($email === '' || strpos($email, '@') === false) {
+            return [];
+        }
+        $page = $this->get('/api/v1/contacts', ['email' => $email, 'limit' => 10]);
+        return isset($page['data']) && is_array($page['data']) ? array_values($page['data']) : [];
+    }
+
+    /**
+     * The most recent payments made by one Zeffy contact, newest first.
+     *
+     * @return array<int, array>
+     */
+    public function paymentsForContact(string $id, int $limit = 5): array
+    {
+        if (!self::isId($id)) {
+            return [];
+        }
+        $page = $this->get('/api/v1/payments', ['contact' => $id, 'limit' => max(1, min(100, $limit))]);
+        $rows = isset($page['data']) && is_array($page['data']) ? array_values($page['data']) : [];
+        usort($rows, fn ($a, $b) => (int) ($b['created'] ?? 0) <=> (int) ($a['created'] ?? 0));
+        return array_slice($rows, 0, $limit);
+    }
+
     /** Zeffy IDs are UUIDs; accept only plain ID characters so an ID can never change the request. */
     public static function isId(string $id): bool
     {

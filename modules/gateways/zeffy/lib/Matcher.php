@@ -5,7 +5,8 @@
  *
  * Rules, in order:
  *  1. Skip payments already recorded, not succeeded, refunded, or from campaigns outside the allow list.
- *  2. Find the one WHMCS client that owns the buyer's email.
+ *  2. Find the one WHMCS client: the client already linked to the payment's Zeffy contact ID,
+ *     otherwise the one client that owns the buyer's email.
  *  3. Whole payment: pay the oldest unpaid Zeffy invoice whose balance equals the payment amount
  *     and whose products the payment's Zeffy rates are linked to (see ProductLinks).
  *  4. A checkout with several items (e.g. hosting + social media) that matches no single invoice:
@@ -39,6 +40,7 @@ class Matcher
      * @param array<string, bool> $appliedTransIds   transaction IDs already recorded in WHMCS.
      * @param string[] $campaignIds                  Only match these campaigns (empty = all).
      * @param ProductLinks|null $links               Zeffy rate => WHMCS product links (null/empty = amount and email only).
+     * @param array<string, int[]> $clientsByContact Zeffy contact ID => WHMCS client IDs linked to it (see Reconciler).
      * @return array<int, array> Decisions. 'trans_id' is what WHMCS records (payment ID, or paymentID:itemID for one item).
      */
     public static function decide(
@@ -47,7 +49,8 @@ class Matcher
         array $unpaidByClient,
         array $appliedTransIds,
         array $campaignIds = [],
-        ?ProductLinks $links = null
+        ?ProductLinks $links = null,
+        array $clientsByContact = []
     ): array {
         $links = $links ?? new ProductLinks();
         $decisions = [];
@@ -64,12 +67,14 @@ class Matcher
             $amount = self::dollars($p['amount'] ?? 0);
             $email = strtolower(trim((string) ($p['buyer']['email'] ?? '')));
             $items = is_array($p['items'] ?? null) ? $p['items'] : [];
+            $contactId = (string) ($p['contact'] ?? '');
             $base = [
                 'payment_id' => $id,
                 'trans_id' => $id,
                 'amount' => $amount,
                 'created' => (int) ($p['created'] ?? 0),
                 'rates' => self::rateTitles($items),
+                'contact_id' => $contactId,
             ];
 
             if (isset($appliedTransIds[$id]) || self::anyItemApplied($id, $items, $appliedTransIds)) {
@@ -92,7 +97,14 @@ class Matcher
                 continue;
             }
 
-            $clients = array_values(array_unique($clientsByEmail[$email] ?? []));
+            // A saved Zeffy contact link wins over the email, so a client can pay from any address.
+            $linked = $contactId !== '' ? array_values(array_unique($clientsByContact[$contactId] ?? [])) : [];
+            if (count($linked) > 1) {
+                $decisions[] = $base + ['action' => self::MANY_CLIENTS, 'email' => $email, 'client_ids' => $linked, 'matched_by' => 'contact'];
+                continue;
+            }
+            $clients = $linked ?: array_values(array_unique($clientsByEmail[$email] ?? []));
+            $base['matched_by'] = $linked ? 'contact' : 'email';
             if (count($clients) === 0) {
                 $decisions[] = $base + ['action' => self::NO_CLIENT, 'email' => $email];
                 continue;
