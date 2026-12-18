@@ -9,7 +9,19 @@ const steps = [
   },
   {
     title: 'Automatic reconciliation',
-    body: 'Once a day on the WHMCS cron, the module reads new Zeffy payments with your read-only API key and matches each one to an unpaid invoice by the payer’s email and the exact amount, oldest invoice first.',
+    body: 'Once a day on the WHMCS cron, the module reads new Zeffy payments with your API key and matches each one to an unpaid invoice by the client’s linked Zeffy contact or the payer’s email, and the exact amount, oldest invoice first.',
+  },
+  {
+    title: 'Product links',
+    body: 'Tell the module which Zeffy rate pays which WHMCS product. Invoices for that product show its Zeffy page, and only a payment for one of its rates can pay them.',
+  },
+  {
+    title: 'Client panel',
+    body: 'Each client’s page in WHMCS admin shows what they have paid on Zeffy, any recurring plan, and the latest payments with the invoice each one paid.',
+  },
+  {
+    title: 'Run it now',
+    body: 'A dashboard widget shows the last run, what was paid and what needs review, with a button to run the reconcile on demand.',
   },
   {
     title: 'Nothing guessed',
@@ -21,7 +33,7 @@ const values = [
   'Zeffy charges nonprofits no platform or processing fees, so the organization keeps 100% of every payment.',
   'No card processor contract, gateway subscription or PCI compliance fees for the WHMCS install.',
   'Invoices stay accurate in WHMCS without anyone copying payments across by hand.',
-  'Free and open source under the MIT license, so any nonprofit running WHMCS can use, check and improve it.',
+  'Free and open source under the Apache License 2.0, so any nonprofit running WHMCS can use, check and improve it.',
 ]
 
 const ProjectOverview = () => {
