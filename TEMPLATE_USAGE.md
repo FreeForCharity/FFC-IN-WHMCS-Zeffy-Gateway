@@ -643,7 +643,7 @@ Files to update:
 **Team members**: Edit `src/data/team/`
 
 - Add/remove team member files (`name`, `role`, optional `linkedinUrl`)
-- No photos needed — cards render an initials monogram automatically
+- Photos are optional: set `imageUrl` to a file under `public/` (e.g. `/Images/member1.webp`); without one the card renders an initials monogram
 
 ### 5. Customize Documentation
 
@@ -901,7 +901,7 @@ Based on the information in issue #[number], update all instances of:
 These cannot be automated by AI and require manual work:
 
 - Logo and icon files (images under `/public`, `/public/favicon.ico`) - Must upload new files
-- Team member data (`src/data/team/*.json`) - Can be updated by Copilot with provided information (no photos — cards use initials monograms)
+- Team member data (`src/data/team/*.json`) - Can be updated by Copilot with provided information (photos optional via `imageUrl`; otherwise cards use initials monograms)
 
 **Optimal Workflow:**
 

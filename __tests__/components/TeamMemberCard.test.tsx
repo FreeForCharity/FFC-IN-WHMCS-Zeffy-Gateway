@@ -3,6 +3,7 @@ import { render, screen } from '@testing-library/react'
 import { axe, toHaveNoViolations } from 'jest-axe'
 import TeamMemberCard, {
   memberInitials,
+  safeImagePath,
   safeLinkedInUrl,
 } from '../../src/components/ui/TeamMemberCard'
 
@@ -37,6 +38,20 @@ describe('safeLinkedInUrl', () => {
   })
 })
 
+describe('safeImagePath', () => {
+  it('accepts root-relative paths to files under public/', () => {
+    expect(safeImagePath('/Images/member1.webp')).toBe('/Images/member1.webp')
+  })
+  it('rejects absolute, protocol-relative and traversal paths', () => {
+    expect(safeImagePath('https://evil.com/x.webp')).toBeUndefined()
+    expect(safeImagePath('//evil.com/x.webp')).toBeUndefined()
+    expect(safeImagePath('/Images/../../etc/x.webp')).toBeUndefined()
+    expect(safeImagePath('Images/x.webp')).toBeUndefined()
+    expect(safeImagePath('')).toBeUndefined()
+    expect(safeImagePath(undefined)).toBeUndefined()
+  })
+})
+
 describe('memberInitials', () => {
   it('takes the first + last initial and upper-cases them', () => {
     expect(memberInitials('Jane Doe')).toBe('JD')
@@ -64,7 +79,20 @@ describe('TeamMemberCard component', () => {
     expect(screen.getByText('Free For Charity Founder/ President of the Board')).toBeInTheDocument()
   })
 
-  it('should render an initials monogram instead of a photo', () => {
+  it('should render the photo instead of the monogram when imageUrl is set', () => {
+    render(<TeamMemberCard {...defaultProps} imageUrl="/Images/member1.webp" />)
+    const img = screen.getByRole('img', { name: 'Photo of Clarke Moyer' })
+    expect(img.getAttribute('src')).toContain('/Images/member1.webp')
+    expect(screen.queryByText('CM')).not.toBeInTheDocument()
+  })
+
+  it('should fall back to the monogram for an unsafe imageUrl', () => {
+    render(<TeamMemberCard {...defaultProps} imageUrl="https://evil.com/x.webp" />)
+    expect(screen.getByText('CM')).toBeInTheDocument()
+    expect(screen.queryByRole('img')).not.toBeInTheDocument()
+  })
+
+  it('should render an initials monogram when no photo is set', () => {
     render(<TeamMemberCard {...defaultProps} />)
     expect(screen.getByText('CM')).toBeInTheDocument()
     // No portrait image should be requested for a team member.

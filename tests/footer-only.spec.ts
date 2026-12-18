@@ -24,8 +24,8 @@ test.describe('Footer-only template', () => {
       return
     }
 
-    // Cards render an initials monogram, not a photo — there are no team images.
-    await expect(page.locator('#team img')).toHaveCount(0)
+    // A member with an imageUrl shows their photo; the rest show a monogram.
+    await expect(page.locator('#team img')).toHaveCount(team.filter((m) => m.imageUrl).length)
 
     // One name heading per configured member; a member with a safe LinkedIn URL
     // has their whole card linked.

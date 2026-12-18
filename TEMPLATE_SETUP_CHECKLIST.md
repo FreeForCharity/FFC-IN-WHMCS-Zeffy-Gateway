@@ -115,7 +115,7 @@ Create ruleset named "Protect Main":
 
 ### Content Data
 
-- [ ] Update team members in `src/data/team/` (name, role, optional LinkedIn — no photos; cards use initials monograms)
+- [ ] Update team members in `src/data/team/` (name, role, optional LinkedIn and photo — without a photo, cards use initials monograms)
 
 ### Policy Pages
 

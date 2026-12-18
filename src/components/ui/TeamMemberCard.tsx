@@ -1,4 +1,6 @@
 import React from 'react'
+import Image from 'next/image'
+import { assetPath } from '@/lib/assetPath'
 
 interface TeamMemberCardProps {
   name: string
@@ -10,12 +12,18 @@ interface TeamMemberCardProps {
    * as "no link" so this component can never emit an unsafe external href.
    */
   linkedinUrl?: string
+  /**
+   * Optional photo path under public/, e.g. "/Images/member1.webp". When set
+   * the card shows the photo; when omitted it falls back to the initials
+   * monogram, so a forking charity still never has to supply portraits.
+   */
+  imageUrl?: string
 }
 
 /**
  * Build the avatar monogram from a name: the first letter of the first and
  * last whitespace-separated parts (e.g. "Clarke Moyer" -> "CM", "Cher" -> "C").
- * We deliberately render initials instead of a photo — LinkedIn's ToS prohibit
+ * Initials are the default when no photo is supplied — LinkedIn's ToS prohibit
  * scraping and there is no API to fetch a third party's portrait by profile
  * URL, so a forking charity never has to source or host member photos.
  */
@@ -49,20 +57,46 @@ export function safeLinkedInUrl(url: string | undefined): string | undefined {
   return parsed.href
 }
 
-export default function TeamMemberCard({ name, role, linkedinUrl }: TeamMemberCardProps) {
+/**
+ * Accept a photo path only if it is a root-relative path to a file under
+ * public/ ("/Images/x.webp"). Anything else — a protocol-relative "//host",
+ * an absolute URL, or a path with ".." — falls back to the monogram so the
+ * card never loads a third-party image.
+ */
+export function safeImagePath(path: string | undefined): string | undefined {
+  if (!path) return undefined
+  if (!/^\/(?!\/)[A-Za-z0-9._\-/]+$/.test(path)) return undefined
+  if (path.split('/').includes('..')) return undefined
+  return path
+}
+
+export default function TeamMemberCard({ name, role, linkedinUrl, imageUrl }: TeamMemberCardProps) {
   const safeUrl = safeLinkedInUrl(linkedinUrl)
+  const photo = safeImagePath(imageUrl)
 
   const content = (
     <div className="flex flex-col items-center max-w-[388px] w-full mx-auto">
-      {/* Initials monogram on the site brand color (no photos) */}
-      <div
-        aria-hidden="true"
-        className="relative w-[300px] h-[300px] mb-6 rounded-full overflow-hidden ring-4 ring-white shadow-xl bg-primary text-paper flex items-center justify-center"
-      >
-        <span className="text-[96px] font-[400] leading-none select-none lato-font">
-          {memberInitials(name)}
-        </span>
-      </div>
+      {photo ? (
+        <div className="relative w-[300px] h-[300px] mb-6 rounded-full overflow-hidden ring-4 ring-white shadow-xl">
+          <Image
+            src={assetPath(photo)}
+            alt={`Photo of ${name}`}
+            fill
+            className="object-cover"
+            sizes="300px"
+          />
+        </div>
+      ) : (
+        /* Initials monogram on the site brand color, used when there is no photo */
+        <div
+          aria-hidden="true"
+          className="relative w-[300px] h-[300px] mb-6 rounded-full overflow-hidden ring-4 ring-white shadow-xl bg-primary text-paper flex items-center justify-center"
+        >
+          <span className="text-[96px] font-[400] leading-none select-none lato-font">
+            {memberInitials(name)}
+          </span>
+        </div>
+      )}
 
       {/* Text Content */}
       <div className="text-center space-y-2">
