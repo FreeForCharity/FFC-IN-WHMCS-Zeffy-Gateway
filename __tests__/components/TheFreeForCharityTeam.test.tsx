@@ -17,15 +17,16 @@ describe('TheFreeForCharityTeam component', () => {
     expect(screen.getByText(teamHeading(siteConfig.name))).toBeInTheDocument()
   })
 
-  it('should render a card per member with initials monograms and no photos', () => {
+  it('should render a card per member, with a photo only for members that have one', () => {
     const { container } = render(<TheFreeForCharityTeam />)
     // One heading per configured member -- the roster size is per-charity
     // content, so it is read from the data rather than pinned to a number.
     // queryAll, not getAll: a pending roster is empty and renders no cards.
     const names = screen.queryAllByRole('heading', { level: 3 })
     expect(names).toHaveLength(team.length)
-    // No portrait images anywhere in the team section.
-    expect(container.querySelectorAll('img')).toHaveLength(0)
+    // One photo per member with an imageUrl; the rest show a monogram.
+    const withPhotos = team.filter((m) => m.imageUrl).length
+    expect(container.querySelectorAll('img')).toHaveLength(withPhotos)
   })
 
   it('should display every configured member with their role', () => {

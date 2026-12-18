@@ -1,3 +1,5 @@
+import fs from 'fs'
+import path from 'path'
 import { team, type TeamMember } from '../../src/data/team'
 import { isPending } from '../../src/lib/site.config'
 
@@ -27,8 +29,12 @@ describe('Team data integrity', () => {
       expect(typeof member.role).toBe('string')
       expect(member.role.trim().length).toBeGreaterThan(0)
 
-      // Photos were removed in favor of initials monograms — no imageUrl field.
-      expect('imageUrl' in member).toBe(false)
+      // imageUrl is optional; when set it must be a root-relative path to a
+      // file that exists under public/, or the card would show a broken image.
+      if (member.imageUrl !== undefined) {
+        expect(member.imageUrl).toMatch(/^\/(?!\/)[A-Za-z0-9._\-/]+$/)
+        expect(fs.existsSync(path.join(process.cwd(), 'public', member.imageUrl))).toBe(true)
+      }
 
       // linkedinUrl is optional; when set it must be an https:// URL on
       // linkedin.com (or a subdomain) — the only shape TeamMemberCard turns into

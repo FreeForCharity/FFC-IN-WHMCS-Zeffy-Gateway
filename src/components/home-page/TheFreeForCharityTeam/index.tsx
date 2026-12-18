@@ -5,8 +5,9 @@ import { PENDING_TEXT, isPending, siteConfig } from '@/lib/site.config'
 
 // Team members are sourced from src/data/team/*.json (aggregated in
 // src/data/team.ts). To change the team, edit those JSON files — no need to
-// touch this component. Each card renders an initials monogram (no photos) and
-// links to the member's LinkedIn when one is provided. The first three members
+// touch this component. Each card shows the member's photo when imageUrl is
+// set (an initials monogram otherwise) and links to their LinkedIn when one is
+// provided. The first three members
 // render in the top row and the remaining members in a second row.
 /**
  * The section heading, "The <name> Team". A name that already starts with the
@@ -49,6 +50,7 @@ const index = () => {
               name={member.name}
               role={member.role}
               linkedinUrl={member.linkedinUrl}
+              imageUrl={member.imageUrl}
             />
           ))}
         </div>
@@ -60,6 +62,7 @@ const index = () => {
                 name={member.name}
                 role={member.role}
                 linkedinUrl={member.linkedinUrl}
+                imageUrl={member.imageUrl}
               />
             ))}
           </div>
