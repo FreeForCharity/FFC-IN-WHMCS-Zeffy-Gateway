@@ -14,7 +14,9 @@
  * local server above.
  *
  * .linkinatorrc.json holds the rest of the skip list, and it is for hosts that
- * reject automated clients outright — the social platforms. Resist adding a
+ * reject automated clients outright — the social platforms, and ProPublica's
+ * Nonprofit Explorer pages (the footer's EIN link), which answer 403 to every
+ * automated request even though the page is live. Resist adding a
  * host to it because a content link there is failing: a skip retires the only
  * thing reporting that link. A charity site lifted from another CMS will
  * routinely carry URLs the lift truncated, and those 401s and 403s are the
