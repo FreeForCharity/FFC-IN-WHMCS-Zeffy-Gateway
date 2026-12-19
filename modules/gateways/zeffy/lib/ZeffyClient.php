@@ -56,6 +56,30 @@ class ZeffyClient
         return $all;
     }
 
+    /**
+     * One Zeffy payment by ID, read fresh from the API (used for webhooks, whose body is never
+     * trusted beyond the ID). Null if Zeffy has no such payment.
+     */
+    public function payment(string $id): ?array
+    {
+        if (!self::isId($id)) {
+            return null;
+        }
+        try {
+            $p = $this->get('/api/v1/payments/' . rawurlencode($id), []);
+        } catch (\RuntimeException $e) {
+            if (strpos($e->getMessage(), 'HTTP 404') !== false) {
+                return null;
+            }
+            throw $e;
+        }
+        // Some APIs wrap a single object; accept either shape.
+        if (isset($p['data']['id']) && is_array($p['data'])) {
+            $p = $p['data'];
+        }
+        return (isset($p['id']) && (string) $p['id'] === $id) ? $p : null;
+    }
+
     /** One Zeffy contact (donor/buyer) by ID, or null if Zeffy has no such contact. */
     public function contact(string $id): ?array
     {
