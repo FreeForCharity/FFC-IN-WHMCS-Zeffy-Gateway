@@ -4,18 +4,19 @@
  * instead of waiting for the daily reconciliation (which keeps running as a safety net).
  *
  * Point a Zeffy webhook (Zeffy > Settings > Integrations, account Owner) at
- *   https://<your WHMCS>/modules/gateways/callback/zeffy.php?key=<Webhook secret>
- * or, if Zeffy will not keep the query string,
- *   https://<your WHMCS>/modules/gateways/callback/zeffy.php/<Webhook secret>
+ *   https://<your WHMCS>/modules/gateways/callback/zeffy.php
+ * and paste Zeffy's signing secret (whsec_...) into the gateway's "Zeffy webhook signing secret".
  *
- * Security: the delivery must carry the secret set in the gateway settings. Beyond that, the body
- * is trusted for nothing but the payment ID: the payment is read again from the Zeffy API with
- * the organization's own key and goes through the same matching as the daily run, so a forged or
- * replayed delivery can at most make the module re-check a real payment. A Zeffy payment ID is
- * never recorded twice (the transaction ID check plus a database lock shared with the cron).
+ * Security: every delivery must carry a valid Zeffy-Signature header (HMAC-SHA256 of
+ * "{t}.{rawBody}" with the signing secret) whose timestamp is within 5 minutes of now, checked
+ * against the raw body before anything is parsed. Beyond that, the body is trusted for nothing but
+ * the payment ID: the payment is read again from the Zeffy API with the organization's own key and
+ * goes through the same matching as the daily run. A Zeffy payment ID is never recorded twice
+ * (the transaction ID check plus a database lock shared with the cron).
  *
  * Responses: 2xx when handled or deliberately ignored; 503 when Zeffy should deliver again
- * (another run holds the lock, or the Zeffy API could not be read); 401 for a wrong secret.
+ * (another run holds the lock, or the Zeffy API could not be read); 401 for a missing, wrong or
+ * expired signature.
  *
  * @license Apache-2.0
  */
@@ -49,11 +50,15 @@ $secret = Webhook::secret($settings);
 if ($secret === '') {
     zeffy_webhook_respond(404, 'Zeffy webhooks are not turned on.');
 }
-if (!Webhook::authorized(Webhook::givenSecret($_GET, (string) ($_SERVER['PATH_INFO'] ?? '')), $secret)) {
-    zeffy_webhook_respond(401, 'Unauthorized.');
+// Verify against the raw bytes, before any JSON parsing (a re-serialized body signs differently).
+$rawBody = (string) file_get_contents('php://input', false, null, 0, 1048576);
+$signature = (string) ($_SERVER['HTTP_ZEFFY_SIGNATURE'] ?? '');
+if (!Webhook::signatureValid($rawBody, $signature, $secret, time())) {
+    logTransaction(Reconciler::GATEWAY, ['signature_present' => $signature !== ''], 'Webhook refused: missing, wrong or expired Zeffy signature');
+    zeffy_webhook_respond(401, 'Invalid signature.');
 }
 
-$hook = Webhook::parse((string) file_get_contents('php://input', false, null, 0, 1048576));
+$hook = Webhook::parse($rawBody);
 if (!$hook['ok']) {
     zeffy_webhook_respond(400, 'The body is not JSON.');
 }

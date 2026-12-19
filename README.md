@@ -46,7 +46,7 @@ that:
    - **Product links** (optional, recommended when you sell more than one thing on Zeffy).
    - **Campaign IDs** (optional, recommended): limit matching to the Zeffy campaigns that bill
      WHMCS services, so a donation of the same amount never pays an invoice.
-   - **Webhook secret** (optional, recommended): see [Webhooks](#webhooks).
+   - **Zeffy webhook signing secret** (optional, recommended): see [Webhooks](#webhooks).
    - **Reconciliation mode**: start with **Report only**, check **Billing > Gateway Log**, then
      switch to **Apply**.
 4. Untick **Show on Order Form** if you only want existing clients moved to Zeffy.
@@ -105,19 +105,24 @@ custom field (default name **Zeffy contact ID**, set in the gateway's "Client fi
 Zeffy can call your WHMCS the moment a payment is made or changes (events `payment.completed`,
 `payment.created`, `payment.updated` and `payment.deleted`; contact events are ignored).
 
-1. Make a random secret of at least 24 characters with no spaces, for example `openssl rand -hex 32`,
-   and paste it into the gateway's **Webhook secret** setting.
-2. In Zeffy, the account Owner opens **Settings > Integrations** and adds a webhook to
-   `https://<your WHMCS>/modules/gateways/callback/zeffy.php?key=<your secret>`. If the query string
-   can't be kept, use `https://<your WHMCS>/modules/gateways/callback/zeffy.php/<your secret>`.
+1. In Zeffy, the account Owner opens **Settings > Integrations** and adds a webhook to
+   `https://<your WHMCS>/modules/gateways/callback/zeffy.php`, with the payment events.
+2. Copy the webhook's signing secret from the same dialog (it starts with `whsec_`) and paste it into
+   the gateway's **Zeffy webhook signing secret** setting. Webhooks stay off while it is blank.
 3. Make a test payment while the mode is **Report only** and check **Billing > Gateway Log** for a
    "Would apply" line within a minute.
 
 How a delivery is handled:
 
+- **Zeffy's signature is checked first.** Every delivery must carry a `Zeffy-Signature` header
+  (`t=<unix seconds>,v1=<hex HMAC-SHA256 of "{t}.{raw body}" keyed with the signing secret>`), as
+  [Zeffy documents](https://www.zeffy.com/api/docs). The module checks it against the raw body with a
+  constant-time comparison and refuses it (401) if it is missing, wrong, or more than 5 minutes from
+  the server's clock, so a captured delivery can't be replayed later. Keep the WHMCS server's clock
+  synced (NTP).
 - **Only the payment ID is taken from Zeffy's message.** The payment is read again from the Zeffy API
   with your key and goes through the same matching as the daily run, in the same mode (Off, Report
-  only or Apply). A forged or replayed call can at most make the module re-check a real payment.
+  only or Apply). Even a signed delivery can at most make the module re-check a real payment.
 - **Never twice.** A Zeffy payment ID is recorded once (transaction ID check), and webhooks, the cron
   and **Run now** share one database lock. If a run is already going, the endpoint answers 503 so
   Zeffy delivers again.
@@ -130,8 +135,8 @@ How a delivery is handled:
   is still paid right away.
 - **Zeffy unreachable.** The endpoint answers 503 so Zeffy retries, and the daily run catches up.
 
-The secret is part of the webhook address, so it can appear in your web server's access log. Keep
-that log private, and change the secret (in WHMCS and in Zeffy) if it ever leaks.
+Anyone who has the signing secret can forge deliveries. If it ever leaks, regenerate it in Zeffy
+(the old one stops working at once) and paste the new one into WHMCS.
 
 ## Tips
 

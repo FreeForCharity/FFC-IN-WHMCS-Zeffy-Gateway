@@ -162,13 +162,30 @@ check('an id with path or query characters is refused', $w['payment_id'] === '')
 check('a non-JSON body is refused', Webhook::parse('not json')['ok'] === false);
 check('contact events are ignored', !Webhook::isPaymentEvent('contact.updated') && Webhook::isPaymentEvent('payment.deleted') && Webhook::isPaymentEvent(''));
 
-$secret = str_repeat('a1', 16);
-check('a short secret leaves webhooks off', Webhook::secret(['webhookSecret' => 'short']) === '' && Webhook::secret(['webhookSecret' => " $secret "]) === $secret);
-check('the right secret is accepted', Webhook::authorized($secret, $secret));
-check('a wrong or empty secret is refused', !Webhook::authorized($secret . 'x', $secret) && !Webhook::authorized('', $secret) && !Webhook::authorized('', ''));
-check('secret is read from ?key=', Webhook::givenSecret(['key' => $secret], '') === $secret);
-check('secret is read from the path', Webhook::givenSecret([], '/' . $secret) === $secret && Webhook::givenSecret([], '/a/b') === '');
-check('an array key is not a secret', Webhook::givenSecret(['key' => ['x']], '') === '');
+// Zeffy's documented delivery shape (www.zeffy.com/api/docs, payment.completed example).
+$doc = '{"id":"a1b2c3d4-e5f6-7890-abcd-ef1234567890","type":"payment.completed","version":1,"dispatchedAt":"2024-01-15T14:32:00.000Z","data":{"id":"' . $uuid . '","object":"payment","amount":5000,"status":"succeeded","refund_status":"none"}}';
+$w = Webhook::parse($doc);
+check('documented payload: event from type, payment from data.id, not the event id', $w['event'] === 'payment.completed' && $w['payment_id'] === $uuid);
+
+// ---- Zeffy-Signature ----
+$secret = 'whsec_' . str_repeat('k9', 16);
+$now = 1700000000;
+$sign = function (string $body, int $t, string $key) {
+    return 't=' . $t . ',v1=' . hash_hmac('sha256', $t . '.' . $body, $key);
+};
+check('a short or spaced secret leaves webhooks off', Webhook::secret(['webhookSigningSecret' => 'whsec_x']) === '' && Webhook::secret(['webhookSigningSecret' => 'whsec_ abc def ghi jkl']) === '');
+check('the signing secret is read and trimmed', Webhook::secret(['webhookSigningSecret' => " $secret "]) === $secret && Webhook::secret([]) === '');
+check('a valid signature is accepted', Webhook::signatureValid($doc, $sign($doc, $now, $secret), $secret, $now));
+check('upper-case hex and spaces in the header are accepted', Webhook::signatureValid($doc, 't=' . $now . ', v1=' . strtoupper(hash_hmac('sha256', $now . '.' . $doc, $secret)), $secret, $now));
+check('a signature made with another secret is refused', !Webhook::signatureValid($doc, $sign($doc, $now, $secret . 'x'), $secret, $now));
+check('a changed body is refused', !Webhook::signatureValid(str_replace('5000', '500', $doc), $sign($doc, $now, $secret), $secret, $now));
+check('a re-serialized body is refused', !Webhook::signatureValid(json_encode(json_decode($doc, true), JSON_PRETTY_PRINT), $sign($doc, $now, $secret), $secret, $now));
+check('a signature older than 5 minutes is refused', !Webhook::signatureValid($doc, $sign($doc, $now - 301, $secret), $secret, $now) && Webhook::signatureValid($doc, $sign($doc, $now - 300, $secret), $secret, $now));
+check('a signature dated more than 5 minutes ahead is refused', !Webhook::signatureValid($doc, $sign($doc, $now + 301, $secret), $secret, $now));
+check('a missing header or secret is refused', !Webhook::signatureValid($doc, '', $secret, $now) && !Webhook::signatureValid($doc, $sign($doc, $now, $secret), '', $now));
+check('a header without t or v1 is refused', !Webhook::signatureValid($doc, 'v1=' . hash_hmac('sha256', $now . '.' . $doc, $secret), $secret, $now) && !Webhook::signatureValid($doc, 't=' . $now, $secret, $now));
+check('a non-numeric timestamp is refused', !Webhook::signatureValid($doc, 't=1e9,v1=' . hash_hmac('sha256', '1e9.' . $doc, $secret), $secret, 1000000000));
+check('one valid v1 among several is accepted', Webhook::signatureValid($doc, 't=' . $now . ',v1=deadbeef,v1=' . hash_hmac('sha256', $now . '.' . $doc, $secret), $secret, $now));
 
 // Fetch one payment by ID.
 $seen = [];
