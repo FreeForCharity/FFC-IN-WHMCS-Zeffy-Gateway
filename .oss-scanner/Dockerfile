@@ -14,7 +14,7 @@
 #
 # The base image is pinned by digest; Dependabot (docker ecosystem,
 # directory /.oss-scanner) keeps the digest current.
-FROM node:24-bookworm@sha256:3d27e5c11e5786e309ec3e03f93ae536eb36e6e5eb3714d5eb3300a36157add0
+FROM node:26-bookworm@sha256:b355f0cc26c413eda7a4e04be3d14a992b5aa37ee2a5d772f626f01f77c47255
 
 ENV CI=true \
     NEXT_TELEMETRY_DISABLED=1 \
@@ -25,7 +25,7 @@ COPY . /src
 WORKDIR /src
 
 # pnpm version comes from package.json "packageManager", exactly as CI uses it.
-RUN corepack enable && corepack install
+RUN npm install -g corepack && corepack enable && corepack install
 
 # Same install CI runs. --frozen-lockfile: the audit must see the locked
 # dependency tree, not whatever resolves today.
