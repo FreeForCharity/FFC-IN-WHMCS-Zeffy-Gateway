@@ -7,7 +7,9 @@
  *   1. shows a "Pay with Zeffy" button on each invoice that opens the organization's own
  *      Zeffy form (a membership, ticketing or donation page), and
  *   2. on the WHMCS daily cron, reads new Zeffy payments with the organization's API key and
- *      records them against matching unpaid invoices (see includes/hooks/zeffy.php).
+ *      records them against matching unpaid invoices (see includes/hooks/zeffy.php), and
+ *   3. optionally does the same the moment Zeffy reports a payment, through a webhook
+ *      (see modules/gateways/callback/zeffy.php).
  *
  * Not affiliated with or endorsed by Zeffy.
  *
@@ -24,6 +26,7 @@ require_once __DIR__ . '/zeffy/lib/Matcher.php';
 require_once __DIR__ . '/zeffy/lib/ContactLinks.php';
 require_once __DIR__ . '/zeffy/lib/ClientPanel.php';
 require_once __DIR__ . '/zeffy/lib/Reconciler.php';
+require_once __DIR__ . '/zeffy/lib/Webhook.php';
 
 function zeffy_MetaData()
 {
@@ -113,6 +116,13 @@ function zeffy_config()
             'Default' => 'report',
             'Description' => 'Start with Report only and check the Gateway Log before switching to Apply.',
         ],
+        'webhookSigningSecret' => [
+            'FriendlyName' => 'Zeffy webhook signing secret',
+            'Type' => 'password',
+            'Size' => '80',
+            'Default' => '',
+            'Description' => zeffy_webhook_help(),
+        ],
         'lookbackDays' => [
             'FriendlyName' => 'Look back (days)',
             'Type' => 'text',
@@ -126,6 +136,20 @@ function zeffy_config()
             'Description' => 'Zeffy already emails its own receipt, so this is off by default.',
         ],
     ];
+}
+
+/** Settings help for the webhook signing secret, with this installation's webhook address. */
+function zeffy_webhook_help(): string
+{
+    $base = '';
+    if (class_exists('\\WHMCS\\Config\\Setting')) {
+        $base = rtrim((string) \WHMCS\Config\Setting::getValue('SystemURL'), '/');
+    }
+    $url = ($base !== '' ? $base : 'https://your-whmcs') . '/modules/gateways/callback/zeffy.php';
+    return 'Optional. Marks invoices paid as soon as Zeffy reports a payment, instead of at the next daily run (which keeps running as a safety net). '
+        . 'In Zeffy > Settings > Integrations (account Owner), add a webhook to ' . htmlspecialchars($url)
+        . ', then copy the signing secret Zeffy shows there (it starts with whsec_) into this field. '
+        . 'Every delivery is checked against it. Leave blank to keep webhooks off.';
 }
 
 /**
